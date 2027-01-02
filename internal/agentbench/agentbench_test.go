@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -190,27 +189,30 @@ func TestScenarioCatalogAndDefinitionFiles(t *testing.T) {
 		t.Fatalf("parse catalog.json: %v", err)
 	}
 	if cat.SchemaVersion != 1 || len(cat.Scenarios) != 1 {
-		t.Fatalf("unexpected catalog: %+v", cat)
+		t.Fatalf("unexpected catalog (expected only v2 scenario): %+v", cat)
 	}
-	sc := cat.Scenarios[0]
-	if sc.ID != DefaultScenarioID || !sc.Default || sc.DefaultContextTier != Tier200K {
-		t.Fatalf("unexpected scenario entry: %+v", sc)
+	if _, err := os.Stat(filepath.Join("..", "..", "benchmarks", "agent-scenarios", "agent-repo-debug-v1.json")); !os.IsNotExist(err) {
+		t.Fatalf("retired agent-repo-debug-v1.json must not exist: stat err=%v", err)
 	}
-	if sc.DisplayName["en"] == "" || sc.DisplayName["zh-Hans"] == "" {
-		t.Fatalf("missing bilingual display_name: %+v", sc.DisplayName)
+	defaults := 0
+	for _, sc := range cat.Scenarios {
+		if sc.Default {
+			defaults++
+			if sc.ID != DefaultScenarioID || sc.Version != "2.0.0" || sc.DefaultContextTier != Tier200K {
+				t.Fatalf("unexpected default scenario entry: %+v", sc)
+			}
+		}
+		if sc.DisplayName["en"] == "" || sc.DisplayName["zh-Hans"] == "" {
+			t.Fatalf("missing bilingual display_name for %s", sc.ID)
+		}
+		rawDef, err := os.ReadFile(filepath.Join("..", "..", "benchmarks", filepath.FromSlash(sc.File)))
+		var def map[string]any
+		if err != nil || json.Unmarshal(rawDef, &def) != nil || def["id"] != sc.ID || def["version"] != sc.Version {
+			t.Fatalf("scenario def mismatch for %s: err=%v id=%v version=%v", sc.ID, err, def["id"], def["version"])
+		}
 	}
-
-	defPath := filepath.Join("..", "..", "benchmarks", filepath.FromSlash(sc.File))
-	rawDef, err := os.ReadFile(defPath)
-	if err != nil {
-		t.Fatalf("read scenario definition %s: %v", defPath, err)
-	}
-	var def map[string]any
-	if err := json.Unmarshal(rawDef, &def); err != nil {
-		t.Fatalf("parse scenario definition: %v", err)
-	}
-	if def["id"] != DefaultScenarioID {
-		t.Fatalf("scenario def id = %v, want %s", def["id"], DefaultScenarioID)
+	if defaults != 1 {
+		t.Fatalf("expected 1 default scenario, got %d", defaults)
 	}
 }
 
@@ -293,43 +295,24 @@ func TestMaterializeScenarioAndVerifier(t *testing.T) {
 		SeedPromptBytes:         8192,
 	}
 
-	mat, err := MaterializeScenario(ws, DefaultScenarioID, tier, cal, codexBaseOverheadBytes)
+	if _, err := MaterializeScenario(ws, "agent-repo-debug-v1", tier, cal, codexBaseOverheadBytes); err == nil {
+		t.Fatal("expected MaterializeScenario to reject retired agent-repo-debug-v1")
+	}
+
+	mat, err := MaterializeScenario(ws, ScenarioIDRadixKVv2, tier, cal, codexBaseOverheadBytes)
 	if err != nil {
 		t.Fatalf("MaterializeScenario failed: %v", err)
 	}
-	if len(mat.ArchiveFiles) != 4 || len(mat.InitialPrompt) < 4096 {
-		t.Fatalf("unexpected materialized scenario: archives=%d promptBytes=%d", len(mat.ArchiveFiles), len(mat.InitialPrompt))
+	if mat.ScenarioID != ScenarioIDRadixKVv2 || mat.ScenarioVersion != "2.0.0" || len(mat.InitialPrompt) < 4096 {
+		t.Fatalf("unexpected materialized scenario: id=%q ver=%q promptBytes=%d", mat.ScenarioID, mat.ScenarioVersion, len(mat.InitialPrompt))
 	}
 
-	before, _, err := VerifyWorkspace(ws)
+	before, _, err := VerifyWorkspaceForScenario(context.Background(), ScenarioIDRadixKVv2, ws)
 	if err != nil {
-		t.Fatalf("VerifyWorkspace before fixes failed: %v", err)
+		t.Fatalf("VerifyWorkspaceForScenario before fixes failed: %v", err)
 	}
-	if before.Passed || before.PassedCount != 1 || before.TotalCount != 5 {
-		t.Fatalf("expected 1/5 before fixes, got %+v", before)
-	}
-
-	for _, f := range fixedRepoFiles {
-		if err := os.WriteFile(filepath.Join(ws, filepath.FromSlash(f.Path)), []byte(f.Content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	shCmd := exec.Command("sh", "scripts/verify_local.sh")
-	shCmd.Dir = ws
-	if out, shErr := shCmd.CombinedOutput(); shErr != nil || !strings.Contains(string(out), "ALL CHECKS PASSED") {
-		t.Fatalf("verify_local.sh failed: err=%v out=%s", shErr, string(out))
-	}
-
-	after, diffText, err := VerifyWorkspace(ws)
-	if err != nil {
-		t.Fatalf("VerifyWorkspace after fixes failed: %v", err)
-	}
-	if !after.Passed || after.PassedCount != 5 || after.Score != 1.0 {
-		t.Fatalf("expected 5/5 after fixes, got %+v", after)
-	}
-	if after.DiffSHA256 == nil || len(*after.DiffSHA256) != 64 || !strings.Contains(diffText, "BUG-01") {
-		t.Fatalf("unexpected diff metadata: sha=%v len=%d", after.DiffSHA256, len(diffText))
+	if before.Passed || before.PassedCount != 3 || before.TotalCount != 12 {
+		t.Fatalf("expected 3/12 before fixes, got %+v", before)
 	}
 }
 
@@ -457,58 +440,5 @@ func TestRunChatFallbackCalibrationDoesNotPolluteTurns(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(rawTurns)), "\n")
 	if len(lines) != 2 {
 		t.Fatalf("expected 2 lines in turns.jsonl, got %d:\n%s", len(lines), string(rawTurns))
-	}
-}
-
-func TestVerifierStripsInlineCommentsDocstringsAndStrings(t *testing.T) {
-	writeSrc := func(t *testing.T, rel, content string) string {
-		t.Helper()
-		ws := t.TempDir()
-		p := filepath.Join(ws, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return ws
-	}
-
-	for _, tc := range []struct {
-		name string
-		src  string
-	}{
-		{"inline_comment", "def is_within_budget(used, limit):\n    return False  # TODO: should be used <= limit\n"},
-		{"docstring_and_parens", "def is_within_budget(used, limit):\n    \"\"\"Check used <= limit\"\"\"\n    return (used > limit)\n"},
-		{"single_quote_string", "def is_within_budget(used, limit):\n    msg = 'used <= limit'\n    return False\n"},
-		{"fstring_literal_text", "def is_within_budget(used, limit):\n    msg = f\"used <= limit: {used}\"\n    return False\n"},
-	} {
-		t.Run("quota_false_pass_"+tc.name, func(t *testing.T) {
-			ws := writeSrc(t, "src/quota_guard.py", tc.src)
-			if res := checkBug03QuotaGuard(ws); res.Passed {
-				t.Fatalf("expected checkBug03QuotaGuard to fail, got %+v", res)
-			}
-		})
-	}
-
-	for _, tc := range []struct {
-		name string
-		src  string
-	}{
-		{"inline_comment", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}:{prefix_version}:{route_key}\"  # removed time.time()\n"},
-		{"docstring_mentions_time", "def build_cache_key(tenant_id, prefix_version, route_key):\n    \"\"\"No longer uses time.time() or request_timestamp.\"\"\"\n    return f\"{tenant_id}:{prefix_version}:{route_key}\"\n"},
-		{"hash_in_fstring", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}#{prefix_version}#{route_key}\"\n"},
-	} {
-		t.Run("cache_valid_"+tc.name, func(t *testing.T) {
-			ws := writeSrc(t, "src/cache_router.py", tc.src)
-			if res := checkBug02CacheRouter(ws); !res.Passed {
-				t.Fatalf("expected checkBug02CacheRouter to pass, got %+v", res)
-			}
-		})
-	}
-
-	wsVolatile := writeSrc(t, "src/cache_router.py", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}:{prefix_version}:{route_key}:{time.time()}\"\n")
-	if res := checkBug02CacheRouter(wsVolatile); res.Passed {
-		t.Fatalf("expected volatile f-string expression to fail, got %+v", res)
 	}
 }

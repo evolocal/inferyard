@@ -27,30 +27,17 @@ var fixedRepoFiles = []struct {
 	Path    string
 	Content string
 }{
-	{
-		Path:    "config/limits.json",
-		Content: "{\n  \"service\": \"inferyard-router\",\n  \"max_retries\": 3,\n  \"retry_backoff_ms\": 250,\n  \"request_timeout_ms\": 30000\n}\n",
-	},
-	{
-		Path:    "src/cache_router.py",
-		Content: "\"\"\"Prefix cache routing helpers for multi-turn agent sessions.\"\"\"\n\ndef build_cache_key(tenant_id: str, prefix_version: str, route_key: str) -> str:\n    \"\"\"Return a deterministic KV-cache routing key for the given request.\"\"\"\n    return f\"{tenant_id}:{prefix_version}:{route_key}\"\n",
-	},
-	{
-		Path:    "src/quota_guard.py",
-		Content: "\"\"\"Token and request budget guard for routing workers.\"\"\"\n\ndef is_within_budget(used: int, limit: int) -> bool:\n    \"\"\"Return True when current usage is within the configured limit.\"\"\"\n    if limit < 0 or used < 0:\n        return False\n    return used <= limit\n",
-	},
-	{
-		Path:    "FIX_SUMMARY.md",
-		Content: "# Fix Summary\n- BUG-01: updated max_retries=3 and retry_backoff_ms=250 in config/limits.json\n- BUG-02: removed volatile request_timestamp in src/cache_router.py\n- BUG-03: fixed inverted comparison to used <= limit in src/quota_guard.py\n",
-	},
+	{Path: "src/page_pool.js", Content: goldV2PagePoolJS},
+	{Path: "src/radix_cache.js", Content: goldV2RadixCacheJS},
+	{Path: "src/scheduler.js", Content: goldV2SchedulerJS},
 }
 
 func buildShellFixCommand() string {
 	var b strings.Builder
 	for _, f := range fixedRepoFiles {
-		fmt.Fprintf(&b, "cat <<'EOF' > %s\n%sEOF\n", f.Path, f.Content)
+		fmt.Fprintf(&b, "cat <<'INFERYARD_EOF' > %s\n%sINFERYARD_EOF\n", f.Path, f.Content)
 	}
-	b.WriteString("sh scripts/verify_local.sh")
+	b.WriteString("./scripts/test")
 	return b.String()
 }
 
@@ -113,7 +100,7 @@ func newFakeChatOnlyUpstream(t *testing.T, servedModel string) *httptest.Server 
 					writeFakeChatResponse(w, streaming, servedModel, callNum, promptTok, promptTok*80/100, "", writeCalls)
 					return
 				case toolResults == len(readCalls)+len(writeCalls):
-					if verifyCall, ok := buildShellToolCall(tools, "sh scripts/verify_local.sh", callNum); ok {
+					if verifyCall, ok := buildShellToolCall(tools, "./scripts/test", callNum); ok {
 						writeFakeChatResponse(w, streaming, servedModel, callNum, promptTok, promptTok*85/100, "", []fakeToolCall{verifyCall})
 						return
 					}
@@ -127,7 +114,7 @@ func newFakeChatOnlyUpstream(t *testing.T, servedModel string) *httptest.Server 
 
 			writeFakeChatResponse(
 				w, streaming, servedModel, callNum, promptTok, promptTok*85/100,
-				"All defects (BUG-01, BUG-02, BUG-03) are fixed, FIX_SUMMARY.md is written, and scripts/verify_local.sh passed.",
+				"All Radix KV-cache and preemptive scheduler defects are fixed and ./scripts/test passed.",
 				nil,
 			)
 		default:
@@ -162,7 +149,7 @@ func buildFileReadToolCalls(tools []any, callNum int) []fakeToolCall {
 		if pathKey == "" {
 			continue
 		}
-		targets := []string{"config/limits.json", "src/cache_router.py", "src/quota_guard.py"}
+		targets := []string{"src/page_pool.js", "src/radix_cache.js", "src/scheduler.js"}
 		calls := make([]fakeToolCall, 0, len(targets))
 		for i, p := range targets {
 			args := map[string]any{pathKey: p}
@@ -403,7 +390,7 @@ func TestLiveDimaDriverEndToEnd(t *testing.T) {
 	var progressTurns int
 	res, err := Run(context.Background(), RunOptions{
 		RunDir: runDir, UpstreamBaseURL: upstream.URL + "/v1", ServedModel: "mock-local-qwen",
-		AgentID: "dima", ContextTier: Tier128K, ServerPID: os.Getpid(),
+		AgentID: "dima", ScenarioID: ScenarioIDRadixKVv2, ContextTier: Tier128K, ServerPID: os.Getpid(),
 		Timeout: 90 * time.Second, TargetStartOverrideTokens: 512,
 		OnProgress: func(ev ProgressEvent) {
 			if ev.Kind == "turn" {
@@ -437,7 +424,7 @@ func TestLiveCodexDriverEndToEnd(t *testing.T) {
 	var progressTurns int
 	res, err := Run(context.Background(), RunOptions{
 		RunDir: runDir, UpstreamBaseURL: upstream.URL + "/v1", ServedModel: "mock-local-qwen",
-		AgentID: "codex", ContextTier: Tier128K, Timeout: 90 * time.Second, TargetStartOverrideTokens: 512,
+		AgentID: "codex", ScenarioID: ScenarioIDRadixKVv2, ContextTier: Tier128K, Timeout: 90 * time.Second, TargetStartOverrideTokens: 512,
 		OnProgress: func(ev ProgressEvent) {
 			if ev.Kind == "turn" {
 				progressTurns++
@@ -476,7 +463,7 @@ func assertLiveRunResult(t *testing.T, sch interface{ Validate(any) error }, run
 	if res.Metrics.PrimaryTurns < 2 || res.Metrics.TotalToolCalls < 1 || res.Metrics.ValidToolCallRate == nil || *res.Metrics.ValidToolCallRate != 1.0 {
 		t.Fatalf("unexpected turns/tools: primary=%d calls=%d rate=%v", res.Metrics.PrimaryTurns, res.Metrics.TotalToolCalls, res.Metrics.ValidToolCallRate)
 	}
-	if !res.Verification.Passed || res.Verification.PassedCount != 5 || res.Metrics.CompletionStatus != CompletionStatusCompleted {
+	if !res.Verification.Passed || res.Verification.PassedCount != 12 || res.Metrics.CompletionStatus != CompletionStatusCompleted {
 		t.Fatalf("unexpected verification/status: verif=%+v status=%q", res.Verification, res.Metrics.CompletionStatus)
 	}
 	if reanalyzed, err := AnalyzeRun(runDir); err != nil || reanalyzed.Metrics.CompletionStatus != CompletionStatusCompleted {

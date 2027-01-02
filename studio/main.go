@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/embedded"
 	"inferyard/internal/logging"
 	"inferyard/internal/matrix"
@@ -38,6 +39,7 @@ var appIconPNG []byte
 var applyDevelopmentOptions = func(*core.Options) {}
 
 func main() {
+	agentbench.MaybeHandleTestCLI(os.Args)
 	os.Exit(runMain())
 }
 

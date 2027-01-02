@@ -495,11 +495,11 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 			},
 			Verification: &agentbench.VerificationResult{
 				Passed:      true,
-				PassedCount: 3,
-				TotalCount:  3,
+				PassedCount: 12,
+				TotalCount:  12,
 				Assertions: []agentbench.AssertionResult{
-					{ID: "bug01_limits_fixed", Passed: true, Message: "config/limits.json sets max_retries=3 and retry_backoff_ms=250"},
-					{ID: "go-test-pass", Passed: true, Message: "all tests passed"},
+					{ID: "l1_module_loads_clean", Passed: true, Message: "all kernel modules load cleanly"},
+					{ID: "l4_dst_200_step_invariants", Passed: true, Message: "200-step DST invariants green"},
 				},
 			},
 			Resources: &agentbench.ResourceSummary{PeakRSSBytes: ptr(int64(24 << 30))},
@@ -520,18 +520,18 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 		t3Assert(t, s.agentBench.opened != nil && s.agentBench.opened.engine == t3LlamaEng.Name, "opened engine = %q", s.agentBench.opened.engine)
 
 		ttRes := t3Render(t, s.agentBenchResultView, 1120, 1200)
-		requireTexts(t, ttRes, tr("agent_bench.kpi.cold_prefill"), "3120.5", "44.8", "3 / 3", "128K-160K", trf("agent_bench.kpi.primary_turns_sub", "count", 6))
+		requireTexts(t, ttRes, tr("agent_bench.kpi.cold_prefill"), "3120.5", "44.8", "12 / 12", "128K-160K", trf("agent_bench.kpi.primary_turns_sub", "count", 6))
 		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.curve.table_label"))
 		overlayClickSettle(t, ttRes, trf("agent_bench.turns.fold", "count", 3))
 		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.turns.table_label"))
 		requireTexts(t, ttRes, tr("agent_bench.turns.role.primary"), tr("agent_bench.turns.role.auxiliary"), tr("agent_bench.turns.role.compaction"), "142,000", "139,270", "173.9 s", "1.09 s", "870 ms")
-		overlayClickSettle(t, ttRes, trf("agent_bench.assertions.fold", "passed", 3, "total", 3))
+		overlayClickSettle(t, ttRes, trf("agent_bench.assertions.fold", "passed", 12, "total", 12))
 		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.assertions.table_label"))
-		requireTexts(t, ttRes, tr("agent_bench.assertion.bug01_limits_fixed"), "go-test-pass")
+		requireTexts(t, ttRes, tr("agent_bench.assertion.l1_module_loads_clean"), tr("agent_bench.assertion.l4_dst_200_step_invariants"))
 
 		s.agentBench.history = []*agentTask{s.agentBench.opened}
 		ttHist := t3Render(t, s.agentBenchHistoryView, 1120, 600)
-		requireTexts(t, ttHist, tr("agent_bench.history.col_metrics"), "3/3 · 44.8 tok/s", tr("agent_bench.action.view_result"))
+		requireTexts(t, ttHist, tr("agent_bench.history.col_metrics"), "12/12 · 44.8 tok/s", tr("agent_bench.action.view_result"))
 
 		recentTk := core.RunTask{
 			TaskId: "ab-recent-1", Kind: "agent_bench", State: "done", FinishedAt: ptr("2026-12-25T02:00:00Z"),

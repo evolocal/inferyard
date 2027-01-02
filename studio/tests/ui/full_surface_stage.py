@@ -201,10 +201,10 @@ def _seed_sweep_and_agent_bench(workspace: Path) -> tuple[Path, Path, Path]:
         "model": {"display_name": LONGCTX_MODEL_NAME, "served_model": LONGCTX_MODEL_NAME, "context_length": 262144},
         "engine": {"adapter": "llama-cpp", "release": FAKE_ENGINE_RELEASE, "backend": "metal"},
         "agent": {"id": "dima", "display_name": "Dima", "version": "0.4.2", "base_overhead_bytes": 65040},
-        "scenario": {"id": "agent-repo-debug-v1", "context_tier": 204800, "target_start_tokens": 131072, "target_max_tokens": 196608, "sweet_spot_min_peak_tokens": 155648, "compact_limit_tokens": 198656},
+        "scenario": {"id": "agent-radix-kv-v2", "version": "2.0.0", "context_tier": 204800, "target_start_tokens": 131072, "target_max_tokens": 196608, "sweet_spot_min_peak_tokens": 155648, "compact_limit_tokens": 198656},
         "metrics": {
             "agent_id": "dima", "agent_version": "0.4.2", "protocol_mode": "native_chat",
-            "scenario_id": "agent-repo-debug-v1", "context_tier": 204800,
+            "scenario_id": "agent-radix-kv-v2", "context_tier": 204800,
             "actual_context_min_tokens": 131072, "actual_context_median_tokens": 168000, "actual_context_max_tokens": 198400,
             "sweet_spot_reached": True, "cold_prefill_tps": 3280.4, "cold_ttft_s": 39.8, "prefill_source": "engine_timings",
             "warm_ttft_p50_ms": 184.0, "warm_ttft_p95_ms": 248.0, "incremental_prefill_tps": 2640.0,
@@ -219,12 +219,12 @@ def _seed_sweep_and_agent_bench(workspace: Path) -> tuple[Path, Path, Path]:
             "wall_time_s": 124.0, "model_time_s": 109.5, "agent_overhead_s": 14.5,
         },
         "turns_summary": {"total_turns": 6, "primary_turns": 6, "auxiliary_turns": 0, "compaction_count": 0, "total_prompt_tokens": 996000, "total_cached_tokens": 785000, "total_completion_tokens": 4200, "total_tool_calls": 4, "valid_tool_calls": 4, "error_turns": 0},
-        "verification": {"passed": True, "passed_count": 3, "total_count": 3, "score": 1.0, "assertions": [{"id": "repo-tests-pass", "passed": True, "message": "all unit tests passed"}], "diff_sha256": None, "diff_bytes": 128},
+        "verification": {"passed": True, "passed_count": 12, "total_count": 12, "score": 1.0, "assertions": [{"id": "l1_module_loads_clean", "passed": True, "message": "all kernel modules loaded cleanly"}, {"id": "l2_cow_isolation_no_corruption", "passed": True, "message": "CoW isolation and ancestor pinning verified"}, {"id": "l4_dst_200_step_invariants", "passed": True, "message": "200-step DST invariants verified"}], "diff_sha256": None, "diff_bytes": 128},
         "resources": {"peak_rss_bytes": 25769803776, "peak_vram_bytes": None, "min_available_bytes": 34359738368, "sample_count": 12},
-        "execution": {"exit_code": 0, "cancelled": False, "timed_out": False, "events_file": "agent-events.jsonl", "stderr_file": "agent-stderr.log"},
+        "execution": {"driver_exit_code": 0, "cancelled": False, "timed_out": False, "events_file": "agent-events.jsonl", "stderr_file": "agent-stderr.log"},
     }
     task_p = write_json(adir / "agent-demo-1.json", {
-        "version": 1, "task": {"task_id": "agent-demo-1", "kind": "agent_bench", "state": "done", "backend": "metal", "model_name": LONGCTX_MODEL_NAME, "engine_name": FAKE_ENGINE_NAME, "created_at": "2026-06-01T09:00:00Z", "started_at": "2026-06-01T09:00:01Z", "finished_at": "2026-06-01T09:02:05Z", "agent_bench": {"display_model": LONGCTX_MODEL_NAME, "display_engine": FAKE_ENGINE_NAME, "model": LONGCTX_MODEL_NAME, "engine": FAKE_ENGINE_NAME, "agent_id": "dima", "agent_version": "0.4.2", "scenario": "agent-repo-debug-v1", "context": 204800, "reasoning_mode": "off", "stage": "done", "current_turn": 6, "primary_turns": 6, "current_prompt_tokens": 198400, "last_cache_hit_rate": 0.914, "last_ttft_ms": 184.0, "last_decode_tps": 54.6, "tool_calls_count": 4, "run_dir": str(run_dir), "result": agent_result}},
+        "version": 1, "task": {"task_id": "agent-demo-1", "kind": "agent_bench", "state": "done", "backend": "metal", "model_name": LONGCTX_MODEL_NAME, "engine_name": FAKE_ENGINE_NAME, "created_at": "2026-06-01T09:00:00Z", "started_at": "2026-06-01T09:00:01Z", "finished_at": "2026-06-01T09:02:05Z", "agent_bench": {"display_model": LONGCTX_MODEL_NAME, "display_engine": FAKE_ENGINE_NAME, "model": LONGCTX_MODEL_NAME, "engine": FAKE_ENGINE_NAME, "agent_id": "dima", "agent_version": "0.4.2", "scenario": "agent-radix-kv-v2", "context": 204800, "reasoning_mode": "off", "stage": "done", "current_turn": 6, "primary_turns": 6, "current_prompt_tokens": 198400, "last_cache_hit_rate": 0.914, "last_ttft_ms": 184.0, "last_decode_tps": 54.6, "tool_calls_count": 4, "run_dir": str(run_dir), "result": agent_result}},
     })
     res_p = write_json(adir / "agent-demo-1.result.json", agent_result)
     return sweep_path, task_p, res_p

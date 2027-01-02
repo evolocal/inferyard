@@ -27,6 +27,42 @@
     "unused.function": {"enabled": false},
     "unused.field": {"enabled": false},
     "unused.return": {"enabled": false},
+    "test.deletion": {
+      "paths": [
+        "cmd/*_test.go",
+        "studio/*_test.go",
+        "internal/[!ac]*_test.go",
+        "internal/adapters/*_test.go",
+        "internal/analysis/*_test.go",
+        "internal/catalog/*_test.go",
+        "internal/cleanup/*_test.go",
+        "internal/clientconnect/*_test.go",
+        "internal/config/*_test.go",
+        "internal/contracts/*_test.go",
+        "internal/agentbench/analyze_test.go",
+        "internal/agentbench/calibrate_logging_test.go",
+        "internal/agentbench/driver_dima_orphan_test.go",
+        "internal/agentbench/drivers_test.go",
+        "internal/agentbench/e2e_test.go",
+        "internal/agentbench/orchestrator_turns_log_test.go",
+        "internal/agentbench/runtime_goja_test.go",
+        "internal/agentbench/scenario_test.go",
+        "internal/agentbench/scenario_v2_gold_sched_test.go",
+        "internal/agentbench/scenario_v2_gold_test.go",
+        "internal/agentbench/scenario_v2_test.go",
+        "internal/community/[!p]*_test.go",
+        "internal/community/projection_agent_test.go",
+        "internal/community/projection_core_prop_test.go",
+        "internal/community/projection_reducers_store_prop_test.go",
+        "internal/community/projection_store_test.go",
+        "internal/community/projection_svg_prop_test.go",
+        "internal/community/projection_test.go",
+        "scripts/test_*.py",
+        "studio/scripts/test_*.py",
+        "tools/test_*.py",
+        "*/tests/*"
+      ]
+    },
     "architecture.import": {
       "boundaries": [
         {

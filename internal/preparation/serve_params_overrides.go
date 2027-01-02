@@ -25,6 +25,7 @@ var (
 		},
 		"splash": {
 			{[]string{"--strict-thinking"}, "--strict-thinking"},
+			{[]string{"--thinking-token-budget"}, "--thinking-token-budget"},
 		},
 	}
 	replaceableToggleSpecs = map[string][]replaceableToggleSpec{

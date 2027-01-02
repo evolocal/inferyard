@@ -23,6 +23,7 @@ var shareCodeProblems = map[string]string{
 	"blocked_model_security":              "reports.community.error_security",
 	"security_override_not_allowed":       "reports.community.error_security_override",
 	"launch_config_credentials_forbidden": "reports.community.error_credentials",
+	"ineligible_agent_outcome":            "reports.community.error_agent_ineligible",
 }
 
 func classifyCommunityShareError(res community.SubmitResult, err error) string {
@@ -54,11 +55,25 @@ func classifyCommunityShareError(res community.SubmitResult, err error) string {
 		return "reports.community.error_security_override"
 	case msg == "launch_config_credentials_forbidden", strings.HasPrefix(msg, "launch_config_credentials_forbidden:"):
 		return "reports.community.error_credentials"
+	case msg == "ineligible_agent_outcome", strings.HasPrefix(msg, "ineligible_agent_outcome:"):
+		return "reports.community.error_agent_ineligible"
 	case msg == "invalid_refresh_response":
 		return "reports.community.error_auth"
 	case strings.HasPrefix(msg, "submit_failed (4"):
 		return "reports.community.error_rejected"
 	default:
 		return "reports.community.error_network"
+	}
+}
+
+func classifyProjectShareError(err error) string {
+	msg := strings.TrimSpace(err.Error())
+	switch {
+	case strings.HasPrefix(msg, "unsupported_suite_or_bundle_version"):
+		return "reports.community.error_suite"
+	case msg == "ineligible_agent_outcome", strings.HasPrefix(msg, "ineligible_agent_outcome:"):
+		return "reports.community.error_agent_ineligible"
+	default:
+		return "reports.community.error_evidence"
 	}
 }

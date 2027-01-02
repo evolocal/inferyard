@@ -34,8 +34,8 @@
           ]
         },
         "scenario": {
-          "id": "agent-repo-debug-v1",
-          "version": "1.0.0",
+          "id": "agent-radix-kv-v2",
+          "version": "2.0.0",
           "context_tier": 204800,
           "target_start_tokens": 131072,
           "target_max_tokens": 196608,
@@ -53,7 +53,7 @@
           "agent_id": "dima",
           "agent_version": "0.14.2",
           "protocol_mode": "native_chat",
-          "scenario_id": "agent-repo-debug-v1",
+          "scenario_id": "agent-radix-kv-v2",
           "context_tier": 204800,
           "actual_context_min_tokens": 132100,
           "actual_context_median_tokens": 158400,
@@ -187,8 +187,8 @@
           ]
         },
         "scenario": {
-          "id": "agent-repo-debug-v1",
-          "version": "1.0.0",
+          "id": "agent-radix-kv-v2",
+          "version": "2.0.0",
           "context_tier": 131072,
           "target_start_tokens": 98304,
           "target_max_tokens": 124928,
@@ -206,7 +206,7 @@
           "agent_id": "codex",
           "agent_version": "0.19.0",
           "protocol_mode": "responses_to_chat_bridge",
-          "scenario_id": "agent-repo-debug-v1",
+          "scenario_id": "agent-radix-kv-v2",
           "context_tier": 131072,
           "actual_context_min_tokens": null,
           "actual_context_median_tokens": null,

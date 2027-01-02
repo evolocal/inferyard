@@ -537,7 +537,7 @@ func (s *viewState) submitCommunityShare(src *shareSource, key shareKey, share *
 }
 func (src *shareSource) submit(ctx context.Context, key shareKey, vis, note string) (community.SubmitResult, string) {
 	if p, err := src.project(vis, note); err != nil {
-		return community.SubmitResult{}, pick(strings.HasPrefix(err.Error(), "unsupported_suite_or_bundle_version"), "reports.community.error_suite", "reports.community.error_evidence")
+		return community.SubmitResult{}, classifyProjectShareError(err)
 	} else if badM := p.SourceManifestSHA256 != key.manifest || (len(p.SVGOutputs) > 0 && !src.svg); badM || key.project != community.SupabaseURL() {
 		return community.SubmitResult{}, pick(badM, "reports.community.error_changed", "reports.community.error_auth")
 	} else if res, err := community.SubmitPayloadForUser(ctx, key.userID, p, nil); err == nil {

@@ -119,6 +119,10 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 
 	summaryJSON := compactJSONOr(res, "{}")
 	mtime := RunDirSignatureMTime(canonDir)
+	bundleVer := agentbench.BundleVersion
+	if res.Scenario != nil && strings.TrimSpace(res.Scenario.Version) != "" {
+		bundleVer = strings.TrimSpace(res.Scenario.Version)
+	}
 
 	sp := store.RunSealParams{
 		RunID:              res.RunID,
@@ -137,7 +141,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		PeakGPUMemoryBytes: peakVRAM,
 		FinishedAt:         finishedAt,
 		ScorerVersion:      scoring.ScorerVersion,
-		BundleVersion:      agentbench.BundleVersion,
+		BundleVersion:      bundleVer,
 		TelemetryIndexed:   true,
 		SummaryJSON:        summaryJSON,
 		AgentID:            agentID,
@@ -152,7 +156,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		RunPath:            canonDir,
 		RunDigest:          manifestSHA,
 		BundleID:           agentbench.SuiteID,
-		BundleVersion:      agentbench.BundleVersion,
+		BundleVersion:      bundleVer,
 		ModelName:          modelName,
 		ServedModel:        servedModel,
 		EngineName:         engineName,
@@ -189,18 +193,15 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 }
 
 func agentStatusAndCompleteness(completionStatus string, exec *agentbench.ExecutionSummary) (string, string) {
-	switch completionStatus {
-	case agentbench.CompletionStatusCompleted:
-		return "completed", "complete"
-	case agentbench.CompletionStatusTaskFailed:
-		if exec != nil && exec.DriverExitCode != 0 {
-			return "failed", "partial"
-		}
-		return "completed", "complete"
-	case agentbench.CompletionStatusCancelled:
+	if completionStatus == agentbench.CompletionStatusCancelled || (exec != nil && exec.Cancelled) {
 		return "cancelled", "partial"
-	case agentbench.CompletionStatusTimeout:
+	}
+	if exec != nil && (exec.DriverExitCode != 0 || exec.TimedOut) {
 		return "failed", "partial"
+	}
+	switch completionStatus {
+	case agentbench.CompletionStatusCompleted, agentbench.CompletionStatusTaskFailed:
+		return "completed", "complete"
 	default:
 		return "failed", "partial"
 	}

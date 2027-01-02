@@ -129,7 +129,7 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 	wantFormal := []string{
 		"serve", "--model", "local/smollm2-gate", "--model-dir", "/models/mlx/smollm2",
 		"--served-model-name", "smollm2-gate", "--announce-served-name",
-		"--max-context", "8192", "--no-webui", "--max-concurrent-requests", "1",
+		"--max-context", "8192", "--strict-thinking", "auto", "--no-webui", "--max-concurrent-requests", "1",
 		"--host", "127.0.0.1", "--port", "48857",
 	}
 	if !slices.Equal(argsFormal, wantFormal) {
@@ -261,6 +261,8 @@ func TestSplashStartupEvidenceParsing(t *testing.T) {
 			"--mmproj", "/models/mmproj-f16.gguf",
 			"--reasoning-effort", "HIGH",
 			"--default-reasoning-effort", "MEDIUM",
+			"--strict-thinking", "AUTO",
+			"--thinking-token-budget", "4096",
 			"--gpu-share", "0.8",
 			"--idle-release", "300",
 			"--max-cache-disk", "8g",
@@ -287,6 +289,8 @@ func TestSplashStartupEvidenceParsing(t *testing.T) {
 		"mmproj":                   "mmproj-f16.gguf",
 		"reasoning_effort":         "high",
 		"default_reasoning_effort": "medium",
+		"strict_thinking":          "auto",
+		"thinking_token_budget":    "4096",
 		"gpu_share":                "0.8",
 		"idle_release":             "300",
 		"max_cache_disk":           "8g",

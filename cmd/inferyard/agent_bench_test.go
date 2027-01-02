@@ -30,7 +30,7 @@ func writeCLIAgentRunFixture(t *testing.T, runDir string) {
 		"agent":          M{"id": "dima", "display_name": "Dima", "version": "0.1.0", "protocol_mode": "native_responses", "protocol_modes_observed": []string{"native_responses"}},
 		"scenario": M{
 			"id":                         agentbench.DefaultScenarioID,
-			"version":                    "1.0.0",
+			"version":                    "2.0.0",
 			"context_tier":               agentbench.Tier200K,
 			"target_start_tokens":        131072,
 			"target_max_tokens":          196608,
@@ -189,4 +189,31 @@ func TestAgentBenchCLIDynamicExternalDriverDiscovery(t *testing.T) {
 	missingDet, _ := missingEnv["details"].(M)
 	missingDetail, _ := missingDet["detail"].(string)
 	want(t, code > 0 && strings.Contains(missingDetail, missingDima), "expected --agent-binary to be passed to the driver and fail on the missing binary: code=%d out=%s", code, out)
+}
+
+func TestAgentBenchTestCLIHookBinaryAndV2ScenarioRegistration(t *testing.T) {
+	bin := sharedInferyardBin(t)
+
+	ws := filepath.Join(t.TempDir(), "ws-v2")
+	tier, _ := agentbench.LookupTierSpec(agentbench.Tier200K)
+	cal := agentbench.CalibrationResult{BytesPerToken: 3.2, SeedPromptBytes: 1024}
+	_, err := agentbench.MaterializeScenario(ws, agentbench.ScenarioIDRadixKVv2, tier, cal, 65040)
+	noErr(t, err)
+
+	code, out, errOut := runCLICmd(t, bin, nil, agentbench.AgentBenchTestCLIFlag, "--dir", ws)
+	want(t, code == 1 && strings.Contains(out, "Summary: 5/10 passed, 5 failed"),
+		"binary __agent-bench-test baseline mismatch: code=%d out=%q err=%q", code, out, errOut)
+
+	code, _, _ = runCLICmd(t, bin, nil, agentbench.AgentBenchTestCLIFlag, "--dir", ws, "--holdout")
+	want(t, code == 2, "binary __agent-bench-test must reject --holdout with exit 2, got %d", code)
+
+	code, out, errOut = runCLICmd(t, bin, nil, "agent-bench", "run", "--help")
+	helpText := out + errOut
+	want(t, code == exitOK && strings.Contains(helpText, "-scenario") && strings.Contains(helpText, agentbench.ScenarioIDRadixKVv2), "agent-bench run --help should advertise default scenario %s: code=%d out=%s err=%s", agentbench.ScenarioIDRadixKVv2, code, out, errOut)
+
+	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--scenario", agentbench.ScenarioIDRadixKVv2, "--context-size", "65536")
+	want(t, code == exitBlocked && strings.Contains(out, "context-size"), "v2 scenario should validate and reach context-size check: code=%d out=%s", code, out)
+
+	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--scenario", "agent-repo-debug-v1", "--context-size", "204800")
+	want(t, code == exitBlocked && strings.Contains(out, "invalid --scenario") && strings.Contains(out, "agent-repo-debug-v1"), "retired v1 scenario must be rejected: code=%d out=%s", code, out)
 }

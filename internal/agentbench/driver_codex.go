@@ -87,11 +87,7 @@ func (d codexDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOu
 
 	env := sanitizedEnv(
 		[]string{"OPENAI_", "CODEX_", "ANTHROPIC_", "GEMINI_"},
-		map[string]string{
-			"CODEX_HOME":            codexHome,
-			"INFERYARD_PROXY_TOKEN": req.ProxyAuthToken,
-			"NO_COLOR":              "1",
-		},
+		codexProcessEnvMap(codexHome, req.ProxyAuthToken, req.TestRunnerBin),
 	)
 
 	runCtx, cancel := runWithContextTimeout(ctx, req.Timeout)
@@ -133,6 +129,18 @@ func (d codexDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOu
 		outcome.ErrorMessage = summarizeDriverError(runErr, stderrBuf.String())
 	}
 	return outcome, nil
+}
+
+func codexProcessEnvMap(codexHome, proxyAuthToken, testRunnerBin string) map[string]string {
+	extra := map[string]string{
+		"CODEX_HOME":            codexHome,
+		"INFERYARD_PROXY_TOKEN": proxyAuthToken,
+		"NO_COLOR":              "1",
+	}
+	if bin := strings.TrimSpace(testRunnerBin); bin != "" {
+		extra["INFERYARD_TEST_BIN"] = bin
+	}
+	return extra
 }
 
 func writeCodexConfig(path, servedModel, proxyBaseURL string, contextTier, compactLimit int64) error {

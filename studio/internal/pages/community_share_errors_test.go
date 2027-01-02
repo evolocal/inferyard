@@ -76,6 +76,17 @@ func TestShareErrorClassificationMappingsAndSentinels(t *testing.T) {
 			want: "reports.community.error_credentials",
 		},
 		{
+			name: "remote_ineligible_agent_outcome",
+			res:  community.SubmitResult{Error: "ineligible_agent_outcome"},
+			err:  errors.New("submit_failed (400): ineligible_agent_outcome"),
+			want: "reports.community.error_agent_ineligible",
+		},
+		{
+			name: "local_ineligible_agent_outcome",
+			err:  errors.New("ineligible_agent_outcome: status=timeout"),
+			want: "reports.community.error_agent_ineligible",
+		},
+		{
 			name: "remote_missing_bearer_token",
 			res:  community.SubmitResult{Error: "missing_bearer_token"},
 			err:  errors.New("submit_failed (401): missing_bearer_token"),
@@ -173,6 +184,7 @@ func TestShareSourceSubmitMapsRealExpiredTokenAndServerErrors(t *testing.T) {
 		{http.StatusBadRequest, "security_override_not_allowed", "reports.community.error_security_override"},
 		{http.StatusForbidden, "github_profile_sync_failed", "reports.community.error_account"},
 		{http.StatusBadRequest, "launch_config_credentials_forbidden", "reports.community.error_credentials"},
+		{http.StatusBadRequest, "ineligible_agent_outcome", "reports.community.error_agent_ineligible"},
 	}
 
 	for _, sc := range scenarios {
@@ -181,5 +193,12 @@ func TestShareSourceSubmitMapsRealExpiredTokenAndServerErrors(t *testing.T) {
 		if prob != sc.want {
 			t.Fatalf("submit(%d %s) prob=%q want %q", sc.status, sc.code, prob, sc.want)
 		}
+	}
+
+	if got := classifyProjectShareError(errors.New("ineligible_agent_outcome: incomplete_evaluation")); got != "reports.community.error_agent_ineligible" {
+		t.Fatalf("classifyProjectShareError(ineligible_agent_outcome) = %q", got)
+	}
+	if got := classifyProjectShareError(errors.New("unsupported_suite_or_bundle_version: agent-interaction@1.0.0")); got != "reports.community.error_suite" {
+		t.Fatalf("classifyProjectShareError(unsupported_suite) = %q", got)
 	}
 }

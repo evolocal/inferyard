@@ -67,13 +67,10 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (outcome Driv
 	}
 	shortHome := home.Dir
 
+	extraEnv := dimaProcessEnvMap(shortHome, req.ProxyAuthToken, req.TestRunnerBin)
 	env := sanitizedEnv(
 		[]string{"OPENAI_", "ANTHROPIC_", "GEMINI_", "DIM_"},
-		map[string]string{
-			"INFERYARD_PROXY_TOKEN": req.ProxyAuthToken,
-			"DIMCODE_UPDATE_CHECK":  "0",
-			"NO_COLOR":              "1",
-		},
+		extraEnv,
 	)
 
 	defer func() {
@@ -177,13 +174,35 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (outcome Driv
 	return outcome, nil
 }
 
-func writeDimaModelConfig(path, providerKind, proxyBaseURL, servedModel string, contextTier int64) error {
+func dimaProcessEnvMap(shortHome, proxyAuthToken, testRunnerBin string) map[string]string {
+	extra := map[string]string{
+		"HOME":                  shortHome,
+		"INFERYARD_PROXY_TOKEN": proxyAuthToken,
+		"DIMCODE_UPDATE_CHECK":  "0",
+		"NO_COLOR":              "1",
+	}
+	if bin := strings.TrimSpace(testRunnerBin); bin != "" {
+		extra["INFERYARD_TEST_BIN"] = bin
+	}
+	return extra
+}
+
+func dimaOutputLimitsForTier(contextTier int64) (int64, int64) {
 	maxOut := int64(8192)
-	maxTok := int64(4096)
+	maxTok := int64(8192)
+	if contextTier >= Tier200K {
+		maxOut = 16384
+		maxTok = 16384
+	}
 	if contextTier > 0 && maxOut > contextTier/4 {
 		maxOut = max(int64(1024), contextTier/4)
 		maxTok = min(maxTok, maxOut)
 	}
+	return maxOut, maxTok
+}
+
+func writeDimaModelConfig(path, providerKind, proxyBaseURL, servedModel string, contextTier int64) error {
+	maxOut, maxTok := dimaOutputLimitsForTier(contextTier)
 	cfg := map[string]any{
 		"defaultModel": map[string]any{
 			"providerId": "inferyard",

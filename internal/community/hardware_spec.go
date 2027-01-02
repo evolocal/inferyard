@@ -179,7 +179,7 @@ func BenchmarksTrackWebURL(suite, hardwareClass string) string {
 		path = "/benchmarks/vision"
 	case "zh-os-ops", "zh-os-ops-v1":
 		path = "/benchmarks/os-ops"
-	case "agent-interaction", "agent-interaction-v1":
+	case "agent-interaction", "agent-interaction-v1", "agent-interaction-v2":
 		path = "/benchmarks/agent"
 	case "zh-svg-pelican", "zh-svg-pelican-v1":
 		return base + "/benchmarks/pelican"

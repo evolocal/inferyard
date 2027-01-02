@@ -165,23 +165,34 @@ func runContractBridgeEmit(t *testing.T) {
 	}
 
 	errCat1, errCat2 := "invalid_json", "bridge_error"
-	agentDir1 := filepath.Join(t.TempDir(), "agent-proto-err")
-	writeContractAgentRunDir(t, agentDir1, "contract-agent-1", 1610612735, 8589934591,
+	agentRejectedDir := filepath.Join(t.TempDir(), "agent-proto-err")
+	writeContractAgentRunDir(t, agentRejectedDir, "contract-agent-err", 1610612735, 8589934591,
 		[]proxy.TurnRecord{
 			{TurnIndex: 0, PrimaryIndex: 0, Role: proxy.TurnRolePrimary, APIEndpoint: "/v1/responses", ProtocolMode: proxy.ProtocolModeResponsesToChatBridge, HTTPStatus: 200, TTFTMS: f64p(9000.0), TotalMS: f64p(14000.0), PromptTokens: i64p(136000), CompletionTokens: i64p(200), ClientDecodeTPS: f64p(36.0), ErrorCategory: &errCat1},
 			{TurnIndex: 1, PrimaryIndex: 1, Role: proxy.TurnRolePrimary, APIEndpoint: "/v1/responses", ProtocolMode: proxy.ProtocolModeResponsesToChatBridge, HTTPStatus: 200, TTFTMS: f64p(420.0), TotalMS: f64p(5100.0), PromptTokens: i64p(160000), CachedTokens: i64p(136000), CompletionTokens: i64p(150), ClientDecodeTPS: f64p(34.0), CommonPrefixRatio: f64p(0.92), ErrorCategory: &errCat2},
 		},
-		agentbench.VerificationResult{Passed: false, PassedCount: 0, TotalCount: 2, Score: 0},
+		agentbench.VerificationResult{Passed: false, PassedCount: 0, TotalCount: 12, Score: 0},
 	)
 	agentOpts := ProjectOptions{Visibility: "public", ArtifactID: "contract-qwen3-coder-30b-q4", ModelsDir: modelsDir, Backend: "metal", HardwareLabel: "Apple M4 Max · 64GB"}
-	agentProtoErr, err := ProjectRunDir(agentDir1, agentOpts)
-	if err != nil {
-		t.Fatalf("ProjectRunDir(agent-proto-err): %v", err)
+	if _, err := ProjectRunDir(agentRejectedDir, agentOpts); err == nil || !strings.Contains(err.Error(), "ineligible_agent_outcome") {
+		t.Fatalf("expected tool_protocol_error run to be rejected, got err=%v", err)
 	}
-	if agentProtoErr.AgentMetrics == nil || agentProtoErr.AgentMetrics.TotalToolCalls != 0 ||
-		agentProtoErr.AgentMetrics.ValidToolCallRate != nil || agentProtoErr.AgentMetrics.ProtocolErrors != 2 ||
-		agentProtoErr.AgentMetrics.CompletionStatus != agentbench.CompletionStatusToolProtocolError {
-		t.Fatalf("unexpected agentProtoErr metrics: %+v", agentProtoErr.AgentMetrics)
+
+	agentDir1 := filepath.Join(t.TempDir(), "agent-partial")
+	writeContractAgentRunDir(t, agentDir1, "contract-agent-1", 1610612735, 8589934591,
+		[]proxy.TurnRecord{
+			{TurnIndex: 0, PrimaryIndex: 0, Role: proxy.TurnRolePrimary, APIEndpoint: "/v1/responses", ProtocolMode: proxy.ProtocolModeResponsesToChatBridge, HTTPStatus: 200, TTFTMS: f64p(9000.0), TotalMS: f64p(14000.0), PromptTokens: i64p(136000), CompletionTokens: i64p(200), ClientDecodeTPS: f64p(36.0), ToolCallsCount: 1, ToolCallsValidJSON: 1},
+			{TurnIndex: 1, PrimaryIndex: 1, Role: proxy.TurnRolePrimary, APIEndpoint: "/v1/responses", ProtocolMode: proxy.ProtocolModeResponsesToChatBridge, HTTPStatus: 200, TTFTMS: f64p(420.0), TotalMS: f64p(5100.0), PromptTokens: i64p(160000), CachedTokens: i64p(136000), CompletionTokens: i64p(150), ClientDecodeTPS: f64p(34.0), CommonPrefixRatio: f64p(0.92), ToolCallsCount: 1, ToolCallsValidJSON: 1},
+		},
+		agentbench.VerificationResult{Passed: false, PassedCount: 10, TotalCount: 12, Score: 10.0 / 12.0},
+	)
+	agentPartial, err := ProjectRunDir(agentDir1, agentOpts)
+	if err != nil {
+		t.Fatalf("ProjectRunDir(agent-partial): %v", err)
+	}
+	if agentPartial.AgentMetrics == nil || agentPartial.AgentMetrics.CompletionStatus != agentbench.CompletionStatusTaskFailed ||
+		agentPartial.Passed == nil || *agentPartial.Passed != 10 || agentPartial.Total == nil || *agentPartial.Total != 12 {
+		t.Fatalf("unexpected agentPartial projection: passed=%v total=%v metrics=%+v", agentPartial.Passed, agentPartial.Total, agentPartial.AgentMetrics)
 	}
 
 	agentDir2 := filepath.Join(t.TempDir(), "agent-ok")
@@ -190,14 +201,14 @@ func runContractBridgeEmit(t *testing.T) {
 			{TurnIndex: 0, PrimaryIndex: 0, Role: proxy.TurnRolePrimary, APIEndpoint: "/v1/responses", ProtocolMode: proxy.ProtocolModeNativeResponses, HTTPStatus: 200, TTFTMS: f64p(8000.0), TotalMS: f64p(13000.0), PromptTokens: i64p(136000), CompletionTokens: i64p(260), ClientDecodeTPS: f64p(42.0), ToolCallsCount: 1, ToolCallsValidJSON: 1},
 			{TurnIndex: 1, PrimaryIndex: 1, Role: proxy.TurnRolePrimary, APIEndpoint: "/v1/responses", ProtocolMode: proxy.ProtocolModeNativeResponses, HTTPStatus: 200, TTFTMS: f64p(240.0), TotalMS: f64p(4800.0), PromptTokens: i64p(160000), CachedTokens: i64p(136000), CompletionTokens: i64p(220), ClientDecodeTPS: f64p(40.0), CommonPrefixRatio: f64p(0.96), ToolCallsCount: 1, ToolCallsValidJSON: 1},
 		},
-		agentbench.VerificationResult{Passed: true, PassedCount: 2, TotalCount: 2, Score: 1},
+		agentbench.VerificationResult{Passed: true, PassedCount: 12, TotalCount: 12, Score: 1},
 	)
 	agentCompleted, err := ProjectRunDir(agentDir2, agentOpts)
 	if err != nil {
 		t.Fatalf("ProjectRunDir(agent-ok): %v", err)
 	}
 
-	payloads := []SubmissionPayload{core1, core2, vision, osOps, pelican, agentProtoErr, agentCompleted}
+	payloads := []SubmissionPayload{core1, core2, vision, osOps, pelican, agentPartial, agentCompleted}
 	outBytes, err := json.MarshalIndent(payloads, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal emitted payloads: %v", err)
@@ -227,7 +238,7 @@ func writeContractAgentRunDir(t *testing.T, runDir, runID string, rssBytes, vram
 		"model":       map[string]any{"display_name": "Qwen3-Coder-30B-Q4_K_M", "served_model": "qwen3-coder-30b"},
 		"engine":      map[string]any{"adapter": "llama-cpp", "release": "b5000", "base_url": "http://127.0.0.1:18080/v1"},
 		"agent":       map[string]any{"id": "dima", "display_name": "Dima", "version": "0.4.2", "protocol_mode": "native_responses"},
-		"scenario":    map[string]any{"id": agentbench.DefaultScenarioID, "version": "1.0.0", "context_tier": agentbench.Tier200K, "target_start_tokens": 131072, "target_max_tokens": 196608, "sweet_spot_min_peak_tokens": 155648},
+		"scenario":    map[string]any{"id": agentbench.ScenarioIDRadixKVv2, "version": "2.0.0", "context_tier": agentbench.Tier200K, "target_start_tokens": 131072, "target_max_tokens": 196608, "sweet_spot_min_peak_tokens": 155648},
 		"calibration": map[string]any{"source": agentbench.CalibrationSourceTokenize, "sample_bytes": 4096, "sample_tokens": 1024, "bytes_per_token": 4.0, "driver_base_overhead_bytes": 1024, "seed_prompt_bytes": 524288},
 		"execution":   map[string]any{"driver_exit_code": 0, "timed_out": false, "cancelled": false},
 	})

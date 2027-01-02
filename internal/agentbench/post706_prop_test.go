@@ -68,52 +68,6 @@ func propSendProxyTurn(t *testing.T, baseURL, token string) {
 	}
 }
 
-func TestPropStripPythonCommentsPreservesCodeAndFStringExprs(t *testing.T) {
-	ws := t.TempDir()
-	srcDir := filepath.Join(ws, "src")
-	if err := os.MkdirAll(srcDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	quotaPath, cachePath := filepath.Join(srcDir, "quota_guard.py"), filepath.Join(srcDir, "cache_router.py")
-	decoyQuotaGen := rapid.SampledFrom([]string{"used <= limit", "limit >= used", "not (used > limit)"})
-	volatileGen := rapid.SampledFrom([]string{"time.time()", "request_timestamp", "uuid", "monotonic", "datetime.now()"})
-	sepGen, pfxGen := rapid.SampledFrom([]string{"#", ":", "/", "|", "#:#"}), rapid.SampledFrom([]string{"", "r", "f", "fr", "rf"})
-	templates := []string{
-		"def is_within_budget(used, limit):\n    return False  # %s\n",
-		"def is_within_budget(used, limit):\n    \"\"\"Check %s\"\"\"\n    return (used > limit)\n",
-		"def is_within_budget(used, limit):\n    msg = '%s'\n    return False\n",
-		"def is_within_budget(used, limit):\n    msg = f\"%s: {used}\"\n    return False\n",
-		"def is_within_budget(used, limit):\n    msg = r\"%s\"\n    return ((used > limit))\n",
-	}
-
-	rapid.Check(t, func(rt *rapid.T) {
-		brokenSrc := fmt.Sprintf(templates[rapid.IntRange(0, len(templates)-1).Draw(rt, "quotaMode")], decoyQuotaGen.Draw(rt, "decoyQuota"))
-		propMustWrite(rt, quotaPath, brokenSrc, 0o644)
-		if res := checkBug03QuotaGuard(ws); res.Passed {
-			rt.Fatalf("broken quota_guard false-passed on:\n%s", brokenSrc)
-		}
-		vol, sep := volatileGen.Draw(rt, "volatile"), sepGen.Draw(rt, "sep")
-		validCache := fmt.Sprintf("def build_cache_key(tenant_id, prefix_version, route_key):\n    \"\"\"Removed %s.\"\"\"\n    return f\"{tenant_id}%s{prefix_version}%s{route_key}\"  # %s\n", vol, sep, sep, vol)
-		propMustWrite(rt, cachePath, validCache, 0o644)
-		if res := checkBug02CacheRouter(ws); !res.Passed {
-			rt.Fatalf("valid cache_router false-failed (%+v) on:\n%s", res, validCache)
-		}
-		volCache := fmt.Sprintf("def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}:{prefix_version}:{route_key}:{%s}\"\n", vol)
-		propMustWrite(rt, cachePath, volCache, 0o644)
-		if res := checkBug02CacheRouter(ws); res.Passed {
-			rt.Fatalf("volatile f-string expr false-passed on:\n%s", volCache)
-		}
-		tok := rapid.StringMatching(`[a-z]{3,8}`).Draw(rt, "commentTok")
-		codeTok := rapid.StringMatching(`[a-z]{3,8}`).Filter(func(s string) bool {
-			return !strings.Contains(s, tok) && !strings.Contains(tok, s)
-		}).Draw(rt, "codeTok")
-		snippet := fmt.Sprintf("%s = %s\"hello #%s\"  # %s\n", codeTok, pfxGen.Draw(rt, "pfx"), tok, tok)
-		if stripped := stripPythonComments(snippet); !strings.Contains(stripped, codeTok) || strings.Contains(stripped, tok) {
-			rt.Fatalf("stripPythonComments(%q) = %q", snippet, stripped)
-		}
-	})
-}
-
 func TestPropComputeColdPrefillRequiresHTTP200(t *testing.T) {
 	non200Gen := rapid.OneOf(rapid.SampledFrom([]int{0, 201, 204, 400, 401, 403, 404, 429, 500, 502, 503}), rapid.IntRange(201, 599))
 

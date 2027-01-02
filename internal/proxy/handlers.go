@@ -371,20 +371,37 @@ func (s *Server) recordTurn(rec TurnRecord, canonicalPrefix []byte) {
 		s.hasPrevPrimary,
 		s.prevPrimaryPromptTokens,
 		s.prevPrimaryReqBytes,
+		s.awaitingPostCompactionPrimary,
 	)
 	if s.hasPrevPrimary {
 		rec.CommonPrefixRatio = commonPrefixRatio(s.prevPrimaryCanonical, canonicalPrefix)
 	}
-	if rec.Role == TurnRolePrimary {
+	switch rec.Role {
+	case TurnRolePrimary:
 		s.primaryCount++
 		rec.PrimaryIndex = s.primaryCount
 		s.hasPrevPrimary = true
+		s.awaitingPostCompactionPrimary = false
 		if rec.PromptTokens != nil {
 			s.prevPrimaryPromptTokens = *rec.PromptTokens
 		}
 		s.prevPrimaryReqBytes = rec.RequestBytes
 		s.prevPrimaryCanonical = canonicalPrefix
-	} else {
+	case TurnRoleCompaction:
+		rec.PrimaryIndex = 0
+		if s.cfg.ExpectTools && rec.RequestToolsCount == 0 {
+			s.awaitingPostCompactionPrimary = true
+		} else {
+			s.awaitingPostCompactionPrimary = false
+			if rec.PromptTokens != nil && *rec.PromptTokens > 0 {
+				s.prevPrimaryPromptTokens = *rec.PromptTokens
+			} else if rec.PromptTokens == nil {
+				s.prevPrimaryPromptTokens = 0
+			}
+			s.prevPrimaryReqBytes = rec.RequestBytes
+			s.prevPrimaryCanonical = canonicalPrefix
+		}
+	default:
 		rec.PrimaryIndex = 0
 	}
 	if _, seen := s.protocolModeSeen[rec.ProtocolMode]; !seen {

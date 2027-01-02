@@ -214,9 +214,8 @@ func (*splashDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	if req.ContextSize > 0 {
 		args = append(args, "--max-context", strconv.Itoa(req.ContextSize))
 	}
-	if req.Standalone {
-		args = append(args, "--strict-thinking", "auto")
-	} else {
+	args = append(args, "--strict-thinking", "auto")
+	if !req.Standalone {
 		args = append(args, "--no-webui", "--max-concurrent-requests", "1")
 	}
 	return append(args, req.NetworkArgs...), nil
@@ -304,6 +303,7 @@ func (*splashDriver) ExtractRequestedParams(in RequestedParamsInput) map[string]
 		"reasoning_effort":         {"--reasoning-effort"},
 		"default_reasoning_effort": {"--default-reasoning-effort"},
 		"strict_thinking":          {"--strict-thinking"},
+		"thinking_token_budget":    {"--thinking-token-budget"},
 		"gpu_share":                {"--gpu-share"},
 		"idle_release":             {"--idle-release"},
 		"max_cache_disk":           {"--max-cache-disk"},

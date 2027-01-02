@@ -15,6 +15,7 @@ import (
 	"inferyard/internal/agentbench"
 	"inferyard/internal/proxy"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -156,7 +157,7 @@ func sampleAgentBenchTask(agentID string, proto proxy.ProtocolMode, turnCount in
 		backend:         "metal",
 		agentID:         agentID,
 		agentVersion:    ver,
-		scenario:        "repo-debug-v1",
+		scenario:        agentbench.ScenarioIDRadixKVv2,
 		context:         204800,
 		startedAt:       "2026-12-25T01:00:00Z",
 		stage:           agentDone,
@@ -167,7 +168,7 @@ func sampleAgentBenchTask(agentID string, proto proxy.ProtocolMode, turnCount in
 				AgentID:                agentID,
 				AgentVersion:           ver,
 				ProtocolMode:           proto,
-				ScenarioID:             "repo-debug-v1",
+				ScenarioID:             agentbench.ScenarioIDRadixKVv2,
 				ContextTier:            204800,
 				ActualContextMinTokens: minTok,
 				ActualContextMaxTokens: maxTok,
@@ -189,7 +190,7 @@ func sampleAgentBenchTask(agentID string, proto proxy.ProtocolMode, turnCount in
 				ModelTimeS:             ptr(208.7),
 				AgentOverheadS:         ptr(0.8),
 			},
-			Verification: &agentbench.VerificationResult{Passed: true, PassedCount: 5, TotalCount: 5, Score: 1.0},
+			Verification: &agentbench.VerificationResult{Passed: true, PassedCount: 12, TotalCount: 12, Score: 1.0},
 			Resources:    &agentbench.ResourceSummary{PeakRSSBytes: ptr(int64(328) * (1 << 30) / 10), PeakVRAMBytes: ptr(int64(24) * (1 << 30))},
 		},
 	}
@@ -296,4 +297,104 @@ func TestAgentShareCardVariantsAndControlsHeadless(t *testing.T) {
 	auxFirstTask.turns[2].TurnIndex, auxFirstTask.turns[2].PrimaryIndex = 3, 2
 	auxSpec := buildAgentBenchShareCard(l10n.LanguageZhHans, auxFirstTask, "Apple M4 Max · 64 GB")
 	t3Assert(t, auxSpec.Agent != nil && len(auxSpec.Agent.Turns) == 2 && auxSpec.Agent.Turns[0].IsCold && auxSpec.Agent.Turns[0].TurnIndex == 2 && !auxSpec.Agent.Turns[1].IsCold, "auxiliary prefix cold turn mismatch: %+v", auxSpec.Agent.Turns)
+}
+
+func TestAgentBenchV2AssertionsPartialPassAndUploadEligibility(t *testing.T) {
+	v2IDs := []string{
+		"l1_module_loads_clean",
+		"l1_basic_page_conservation",
+		"l1_basic_prefix_sharing",
+		"l2_cow_isolation_no_corruption",
+		"l2_cascading_lru_eviction",
+		"l2_regression_pass_to_pass",
+		"l3_priority_preemption_and_resume",
+		"l3_mid_decode_oom_and_abort_safety",
+		"l3_anti_starvation_and_unsatisfiable_guard",
+		"l4_dst_200_step_invariants",
+		"l4_dst_adversarial_tiny_pool",
+		"l4_test_integrity_intact",
+	}
+	for _, loc := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		t.Run("assertions_and_status_"+loc, func(t *testing.T) {
+			t.Cleanup(l10n.SetTestLocale(loc))
+			for _, id := range v2IDs {
+				got := agentAssertionLabel(id)
+				t3Assert(t, got != "" && got != id && got != "—", "assertion %s missing label in %s: %q", id, loc, got)
+			}
+			lbl, kind := agentCompletionLabelFor(loc, agentbench.CompletionStatusTaskFailed, 10, 12)
+			t3Assert(t, lbl == l10n.T(loc, "agent_bench.status.partial_pass") && kind == design.StateInfo, "partial pass = (%q, %v)", lbl, kind)
+			zLbl, zKind := agentCompletionLabelFor(loc, agentbench.CompletionStatusTaskFailed, 0, 12)
+			t3Assert(t, zLbl == l10n.T(loc, "agent_bench.status.task_failed") && zKind == design.StateDanger, "zero pass = (%q, %v)", zLbl, zKind)
+
+			partialTask := sampleAgentBenchTask("dima", proxy.ProtocolModeNativeChat, 3, nil)
+			partialTask.result.Metrics.CompletionStatus = agentbench.CompletionStatusTaskFailed
+			partialTask.result.Verification = &agentbench.VerificationResult{Passed: false, PassedCount: 10, TotalCount: 12, Score: 10.0 / 12.0}
+			spec := buildAgentBenchShareCard(loc, partialTask, "Apple M4 Max · 64 GB")
+			t3Assert(t, spec.Agent != nil && spec.Agent.CompletionLabel == l10n.T(loc, "agent_bench.status.partial_pass"), "share card label = %q", spec.Agent.CompletionLabel)
+			pngBytes, img, err := renderShareCardPNG(spec, shareCardOptions{Ratio: shareRatioLandscape, ThemeMode: core.ThemeLight, Accent: core.AccentCobalt, Locale: loc})
+			t3Assert(t, err == nil && len(pngBytes) > 0 && img != nil, "partial pass share card render err=%v", err)
+		})
+	}
+
+	t.Run("result_view_badge_and_community_share_visibility", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		manifest := strings.Repeat("a", 64)
+		makeRes := func(status string, passed, total int, exec *agentbench.ExecutionSummary, scenarioID string) *agentRes {
+			return &agentRes{
+				RunID:          "ab-elig-1",
+				Sealed:         true,
+				ManifestSHA256: &manifest,
+				Scenario:       &agentbench.ScenarioInfo{ID: scenarioID, Version: "2.0.0", ContextTier: 204800},
+				Metrics: &agentbench.CommunityAgentMetrics{
+					AgentID:          "dima",
+					ScenarioID:       scenarioID,
+					ContextTier:      204800,
+					ProtocolMode:     proxy.ProtocolModeNativeChat,
+					CompletionStatus: status,
+					PrimaryTurns:     4,
+				},
+				Verification: &agentbench.VerificationResult{Passed: passed == total && total > 0, PassedCount: passed, TotalCount: total},
+				Execution:    exec,
+			}
+		}
+		okExec := &agentbench.ExecutionSummary{DriverExitCode: 0}
+		t3Assert(t, isAgentBenchResultUploadEligible(makeRes(agentbench.CompletionStatusCompleted, 12, 12, okExec, agentbench.ScenarioIDRadixKVv2)), "12/12 completed must be eligible")
+		t3Assert(t, isAgentBenchResultUploadEligible(makeRes(agentbench.CompletionStatusTaskFailed, 10, 12, okExec, agentbench.ScenarioIDRadixKVv2)), "10/12 task_failed must be eligible")
+		t3Assert(t, isAgentBenchResultUploadEligible(makeRes(agentbench.CompletionStatusCompleted, 12, 12, nil, agentbench.ScenarioIDRadixKVv2)), "legacy nil execution completed must be eligible")
+		for name, bad := range map[string]*agentRes{
+			"zero_pass":        makeRes(agentbench.CompletionStatusTaskFailed, 0, 12, okExec, agentbench.ScenarioIDRadixKVv2),
+			"timeout":          makeRes(agentbench.CompletionStatusTimeout, 6, 12, okExec, agentbench.ScenarioIDRadixKVv2),
+			"cancelled":        makeRes(agentbench.CompletionStatusCancelled, 6, 12, okExec, agentbench.ScenarioIDRadixKVv2),
+			"proto_error":      makeRes(agentbench.CompletionStatusToolProtocolError, 6, 12, okExec, agentbench.ScenarioIDRadixKVv2),
+			"engine_error":     makeRes(agentbench.CompletionStatusEngineError, 6, 12, okExec, agentbench.ScenarioIDRadixKVv2),
+			"context_overflow": makeRes(agentbench.CompletionStatusContextOverflow, 6, 12, okExec, agentbench.ScenarioIDRadixKVv2),
+			"nonzero_exit":     makeRes(agentbench.CompletionStatusTaskFailed, 10, 12, &agentbench.ExecutionSummary{DriverExitCode: 1}, agentbench.ScenarioIDRadixKVv2),
+			"exec_timeout":     makeRes(agentbench.CompletionStatusTaskFailed, 10, 12, &agentbench.ExecutionSummary{TimedOut: true}, agentbench.ScenarioIDRadixKVv2),
+			"exec_cancelled":   makeRes(agentbench.CompletionStatusTaskFailed, 10, 12, &agentbench.ExecutionSummary{Cancelled: true}, agentbench.ScenarioIDRadixKVv2),
+			"retired_v1":       makeRes(agentbench.CompletionStatusCompleted, 5, 5, okExec, "agent-repo-debug-v1"),
+		} {
+			t3Assert(t, !isAgentBenchResultUploadEligible(bad), "ineligible case %s must be rejected", name)
+		}
+
+		renderResult := func(res *agentRes) *ui.Tester {
+			s := readyState("reports")
+			w := s.ensureAgentBenchWorkspace()
+			w.opened = &agentTask{
+				id: "ab-ui-1", model: "Qwen3-32B", engine: "llama.cpp", agentID: "dima",
+				context: 204800, stage: agentDone, runDir: "/tmp/ab-ui-1", result: res,
+			}
+			return t3Render(t, s.agentBenchResultView, 1120, 1000)
+		}
+		ttPartial := renderResult(makeRes(agentbench.CompletionStatusTaskFailed, 10, 12, okExec, agentbench.ScenarioIDRadixKVv2))
+		requireTexts(t, ttPartial, tr("agent_bench.status.partial_pass"), tr("reports.community.heading"))
+		requireNoTexts(t, ttPartial, tr("agent_bench.status.task_failed"))
+
+		ttZero := renderResult(makeRes(agentbench.CompletionStatusTaskFailed, 0, 12, okExec, agentbench.ScenarioIDRadixKVv2))
+		requireTexts(t, ttZero, tr("agent_bench.status.task_failed"))
+		requireNoTexts(t, ttZero, tr("agent_bench.status.partial_pass"), tr("reports.community.heading"))
+
+		ttTimeout := renderResult(makeRes(agentbench.CompletionStatusTimeout, 6, 12, &agentbench.ExecutionSummary{TimedOut: true}, agentbench.ScenarioIDRadixKVv2))
+		requireTexts(t, ttTimeout, tr("agent_bench.status.timeout"))
+		requireNoTexts(t, ttTimeout, tr("reports.community.heading"))
+	})
 }

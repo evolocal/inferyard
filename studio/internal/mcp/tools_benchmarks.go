@@ -179,7 +179,7 @@ func benchmarkAndReportTools() []Tool {
 				Engine        string `json:"engine" req:"1" desc:"Engine name."`
 				AgentID       string `json:"agent_id" req:"1" desc:"Coding-agent CLI driver ID (dima, codex, pi, dsh, or an installed external extension ID from agent_bench_drivers)."`
 				Context       int    `json:"context" desc:"Target context tier (131072, 204800 default, or 262144)."`
-				Scenario      string `json:"scenario" desc:"Optional scenario ID (default agent-repo-debug-v1)."`
+				Scenario      string `json:"scenario" desc:"Optional scenario ID (default agent-radix-kv-v2)."`
 				ReasoningMode string `json:"reasoning_mode" enum:"off" desc:"Thinking/reasoning mode (only 'off' is supported; agent-interaction does not override per-request thinking mode)."`
 				Repeats       int    `json:"repeats" desc:"Optional repeat count (only 1 is supported; omit or pass 1)."`
 			}) (any, error) {

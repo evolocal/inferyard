@@ -227,6 +227,7 @@
   "reports.community.error_account": "当前账号无法推送，请在我的空间查看账号状态。",
   "reports.community.error_auth": "登录状态已变化，请重新登录。",
   "reports.community.error_rejected": "社区未接受本次提交，请检查测评数据。",
+  "reports.community.error_agent_ineligible": "报错、超时或零通过的 Agent 交互测评记录无法推送到社区。",
   "reports.community.error_security": "该模型命中社区安全通告阻断策略，无法推送。",
   "reports.community.error_security_override": "启用安全覆盖的测评记录无法推送到社区。",
   "reports.community.error_credentials": "启动配置包含疑似凭据或令牌，请移除后再推送。",

@@ -107,7 +107,7 @@ func TestAnalyzeRunMathNullabilityAndTamperRejection(t *testing.T) {
 		PassedCount: 5,
 		TotalCount:  5,
 		Score:       1.0,
-		Assertions:  []AssertionResult{{ID: "bug01_limits_fixed", Passed: true, Message: "ok"}},
+		Assertions:  []AssertionResult{{ID: "l1_module_loads_clean", Passed: true, Message: "ok"}},
 		DiffSHA256:  stringPtr(strings.Repeat("b", 64)),
 		DiffBytes:   42,
 	}

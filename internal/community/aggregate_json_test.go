@@ -17,7 +17,7 @@ func TestAggregateEntryUnmarshalFractionalMemoryBytes(t *testing.T) {
 		"engine": "llama-cpp",
 		"backend": "metal",
 		"suite": "agent-interaction",
-		"bundle_version": "1.0.0",
+		"bundle_version": "2.0.0",
 		"scorer_version": "phase2.v3",
 		"reasoning_mode": "off",
 		"speed_metric": "decode_tps",
@@ -144,7 +144,7 @@ func TestFetchPublicBenchmarksFallbackPreservesContextTierAndLegacyFallback(t *t
 					"engine":                "llama-cpp",
 					"backend":               "metal",
 					"suite":                 "agent-interaction",
-					"bundle_version":        "1.0.0",
+					"bundle_version":        "2.0.0",
 					"scorer_version":        "phase2.v3",
 					"reasoning_mode":        "off",
 					"speed_metric":          "decode_tps",
@@ -219,7 +219,7 @@ func TestFetchPublicBenchmarksFallbackPreservesContextTierAndLegacyFallback(t *t
 				}
 				w.Header().Set("Content-Range", "0-0/1")
 				w.WriteHeader(http.StatusPartialContent)
-				_, _ = w.Write([]byte(`[{"artifact_id":"qwen3-coder-30b-q4","hardware_class":"apple-m4-max-64gb","engine":"llama-cpp","backend":"metal","suite":"agent-interaction","bundle_version":"1.0.0","scorer_version":"phase2.v3","reasoning_mode":"off","speed_metric":"decode_tps","median_tps":44.5,"sample_count":2,"contributor_count":2,"updated_at":"2026-12-30T00:00:00Z","median_peak_mem_bytes":1001.5,"agent_id":"dima"}]`))
+				_, _ = w.Write([]byte(`[{"artifact_id":"qwen3-coder-30b-q4","hardware_class":"apple-m4-max-64gb","engine":"llama-cpp","backend":"metal","suite":"agent-interaction","bundle_version":"2.0.0","scorer_version":"phase2.v3","reasoning_mode":"off","speed_metric":"decode_tps","median_tps":44.5,"sample_count":2,"contributor_count":2,"updated_at":"2026-12-30T00:00:00Z","median_peak_mem_bytes":1001.5,"agent_id":"dima"}]`))
 			case "/rest/v1/public_benchmark_submissions":
 				w.Header().Set("Content-Range", "*/0")
 				_, _ = w.Write([]byte("[]"))

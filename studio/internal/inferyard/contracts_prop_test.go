@@ -20,6 +20,7 @@ func TestPropCanonicalBundleNameZhCoreV3OnlyAndIdempotent(t *testing.T) {
 		"zh-vision-v1",
 		"zh-vision",
 		"agent-interaction-v1",
+		"agent-interaction-v2",
 		"agent-interaction",
 		"zh-context-speed",
 		"",
@@ -63,7 +64,7 @@ func TestPropCanonicalBundleNameZhCoreV3OnlyAndIdempotent(t *testing.T) {
 			if once != DefaultBundleVision {
 				rt.Fatalf("CanonicalBundleName(%q) = %q, want %q", s, once, DefaultBundleVision)
 			}
-		case "agent-interaction-v1":
+		case "agent-interaction-v1", "agent-interaction-v2":
 			if once != AgentInteractionSuiteID {
 				rt.Fatalf("CanonicalBundleName(%q) = %q, want %q", s, once, AgentInteractionSuiteID)
 			}
