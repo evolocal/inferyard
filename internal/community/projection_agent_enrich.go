@@ -34,6 +34,9 @@ type agentRunEnrichment struct {
 	configSnapshotJSON string
 	memoryOverride     bool
 	extraModelCands    []string
+	modelPaths         []string
+	modelRepo          string
+	modelDisplayName   string
 }
 
 type agentEnvPayloadDoc struct {
@@ -119,6 +122,8 @@ func enrichAgentInteractionRun(runDir, runID string, opts ProjectOptions) agentR
 			e.reasoningMode = cmp.Or(e.reasoningMode, m)
 		}
 		e.extraModelCands = append(e.extraModelCands, collectNonEmpty(rec.ModelPath, rec.ModelName)...)
+		e.modelPaths = appendUniqueNonEmpty(e.modelPaths, rec.ModelPath)
+		e.modelDisplayName = cmp.Or(e.modelDisplayName, strings.TrimSpace(rec.ModelName))
 		if strings.TrimSpace(rec.EnvSnapshotJSON) != "" {
 			e.applyEnvJSON([]byte(rec.EnvSnapshotJSON))
 		}
@@ -248,6 +253,9 @@ func (e *agentRunEnrichment) applyFrozenConfigJSON(raw []byte) {
 		e.tuning = maps.Clone(cfg.Engine.Tuning)
 	}
 	e.extraModelCands = append(e.extraModelCands, collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo, cfg.Model.DisplayName)...)
+	e.modelPaths = appendUniqueNonEmpty(e.modelPaths, cfg.Model.LocalPath, cfg.Model.Path)
+	e.modelRepo = cmp.Or(e.modelRepo, strings.TrimSpace(cfg.Model.Repo))
+	e.modelDisplayName = cmp.Or(e.modelDisplayName, strings.TrimSpace(cfg.Model.DisplayName))
 }
 
 func (e *agentRunEnrichment) applyMetadataJSON(raw []byte) {
@@ -324,6 +332,9 @@ func (e *agentRunEnrichment) applyCandidateTOML(runDir, name string) {
 	e.mergeEnv(doc.Engine.Env)
 	e.mergeRequestParams(doc.Engine.RequestParams)
 	e.extraModelCands = append(e.extraModelCands, collectNonEmpty(doc.Model.ArtifactID, doc.Model.LocalPath, doc.Model.Path, doc.Model.Repo, doc.Model.DisplayName)...)
+	e.modelPaths = appendUniqueNonEmpty(e.modelPaths, doc.Model.LocalPath, doc.Model.Path)
+	e.modelRepo = cmp.Or(e.modelRepo, strings.TrimSpace(doc.Model.Repo))
+	e.modelDisplayName = cmp.Or(e.modelDisplayName, strings.TrimSpace(doc.Model.DisplayName))
 }
 
 func (e *agentRunEnrichment) mergeEnv(src map[string]string) {
@@ -361,7 +372,7 @@ func (e agentRunEnrichment) resolveHardwareLabel(explicit string) string {
 	return formatHardwareLabel(e.machineGPU, e.machineCPU, e.machineRAMLabel, e.machineMemBytes, e.hardwareLabel)
 }
 
-func (e agentRunEnrichment) buildLaunchConfig(engineName string, ctxSize *int64, runDir string) *LaunchConfig {
+func (e agentRunEnrichment) buildLaunchConfig(engineName string, ctxSize *int64, runDir string, manifestMemOverride bool) *LaunchConfig {
 	hasEvidence := e.launchConfig != nil || len(e.command) > 0 || len(e.startupArgs) > 0 ||
 		strings.TrimSpace(e.polystrataCfgPath) != "" || len(e.tuning) > 0 || len(e.env) > 0 || len(e.requestParams) > 0
 	var cfg *LaunchConfig
@@ -401,6 +412,6 @@ func (e agentRunEnrichment) buildLaunchConfig(engineName string, ctxSize *int64,
 		}
 		cfg = SanitizeLaunchConfig(cfg)
 	}
-	memOverride := e.memoryOverride || (cfg != nil && cfg.MemoryOverride) || detectRunMemoryOverride(runDir, e.configSnapshotJSON)
+	memOverride := e.memoryOverride || manifestMemOverride || (cfg != nil && cfg.MemoryOverride) || detectRunMemoryOverride(runDir, e.configSnapshotJSON)
 	return applyMemoryOverrideToLaunchConfig(cfg, memOverride)
 }

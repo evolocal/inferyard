@@ -10,29 +10,34 @@ func detectMemoryOverrideFromJSON(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
 	}
-	var doc map[string]any
+	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return false
 	}
-	return mapHasMemoryOverride(doc)
+	return valueHasMemoryOverride(doc, 0)
 }
 
-func mapHasMemoryOverride(doc map[string]any) bool {
-	if len(doc) == 0 {
+func valueHasMemoryOverride(raw any, depth int) bool {
+	if depth > 5 || raw == nil {
 		return false
 	}
-	if b, ok := doc["memory_override"].(bool); ok && b {
-		return true
-	}
-	for _, key := range []string{"model", "config", "candidate", "launch_config"} {
-		if sub, ok := doc[key].(map[string]any); ok && mapHasMemoryOverride(sub) {
+	switch v := raw.(type) {
+	case []any:
+		for _, item := range v {
+			if valueHasMemoryOverride(item, depth+1) {
+				return true
+			}
+		}
+	case map[string]any:
+		if b, ok := v["memory_override"].(bool); ok && b {
 			return true
 		}
-	}
-	if docs, ok := doc["documents"].(map[string]any); ok {
-		if cfgDoc, ok := docs["config"].(map[string]any); ok {
-			if payload, ok := cfgDoc["payload"].(map[string]any); ok && mapHasMemoryOverride(payload) {
-				return true
+		for _, child := range v {
+			switch child.(type) {
+			case map[string]any, []any:
+				if valueHasMemoryOverride(child, depth+1) {
+					return true
+				}
 			}
 		}
 	}
@@ -47,7 +52,7 @@ func detectRunMemoryOverride(runDir, configSnapshotJSON string) bool {
 	if dir == "" {
 		return false
 	}
-	for _, name := range []string{"manifest.json", "config.json"} {
+	for _, name := range []string{"manifest.json", "preparation.json", "candidate.json", "config.json"} {
 		if raw := readOptionalRunJSON(filepath.Join(dir, name)); detectMemoryOverrideFromJSON(raw) {
 			return true
 		}

@@ -118,6 +118,20 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 	}
 
 	summaryJSON := compactJSONOr(res, "{}")
+	dirSec, dirMem := detectRunDirOverrides(canonDir)
+	secOverride := res.SecurityOverride || dirSec
+	memOverride := res.MemoryOverride || dirMem
+	configSnapshotJSON := "{}"
+	if secOverride || memOverride {
+		cfgSnap := map[string]any{}
+		if secOverride {
+			cfgSnap["security_override"] = true
+		}
+		if memOverride {
+			cfgSnap["memory_override"] = true
+		}
+		configSnapshotJSON = compactJSONOr(cfgSnap, "{}")
+	}
 	mtime := RunDirSignatureMTime(canonDir)
 	bundleVer := agentbench.BundleVersion
 	if res.Scenario != nil && strings.TrimSpace(res.Scenario.Version) != "" {
@@ -143,6 +157,8 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		ScorerVersion:      scoring.ScorerVersion,
 		BundleVersion:      bundleVer,
 		TelemetryIndexed:   true,
+		MemoryOverride:     memOverride,
+		ConfigSnapshotJSON: configSnapshotJSON,
 		SummaryJSON:        summaryJSON,
 		AgentID:            agentID,
 		AgentMetricsJSON:   metricsJSON,
@@ -165,6 +181,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		Kind:               "agent_interaction",
 		Relation:           "initial",
 		ExecutionMode:      "agent",
+		MemoryOverride:     memOverride,
 		ScorerVersion:      scoring.ScorerVersion,
 		Status:             status,
 		Completeness:       completeness,
@@ -186,6 +203,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		PeakGPUMemoryBytes: peakVRAM,
 		StartedAt:          strings.TrimSpace(res.StartedAt),
 		FinishedAt:         finishedAt,
+		ConfigSnapshotJSON: configSnapshotJSON,
 		SummaryJSON:        summaryJSON,
 		SourceMTimeNS:      mtime,
 	}

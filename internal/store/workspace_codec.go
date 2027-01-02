@@ -271,34 +271,83 @@ func isEmptyJSONValue(v any) bool {
 	return false
 }
 
-func mapHasBoolOverrideFlag(doc map[string]any, field string) bool {
-	if len(doc) == 0 {
+func valueHasSecurityOverrideFlag(raw any, depth int) bool {
+	if depth > 5 || raw == nil {
 		return false
 	}
-	if b, ok := doc[field].(bool); ok && b {
-		return true
-	}
-	for _, key := range []string{"model", "config", "candidate"} {
-		if sub, ok := doc[key].(map[string]any); ok && mapHasBoolOverrideFlag(sub, field) {
+	switch v := raw.(type) {
+	case []any:
+		for _, item := range v {
+			if valueHasSecurityOverrideFlag(item, depth+1) {
+				return true
+			}
+		}
+	case map[string]any:
+		if b, ok := v["security_override"].(bool); ok && b {
 			return true
 		}
-	}
-	if docs, ok := doc["documents"].(map[string]any); ok {
-		if cfgDoc, ok := docs["config"].(map[string]any); ok {
-			if payload, ok := cfgDoc["payload"].(map[string]any); ok && mapHasBoolOverrideFlag(payload, field) {
+		if sec, ok := v["security"].(map[string]any); ok {
+			if b, ok := sec["override"].(bool); ok && b {
 				return true
+			}
+			if b, ok := sec["security_override"].(bool); ok && b {
+				return true
+			}
+		}
+		for _, child := range v {
+			switch child.(type) {
+			case map[string]any, []any:
+				if valueHasSecurityOverrideFlag(child, depth+1) {
+					return true
+				}
 			}
 		}
 	}
 	return false
 }
 
-func mapHasSecurityOverrideFlag(doc map[string]any) bool {
-	return mapHasBoolOverrideFlag(doc, "security_override")
+func valueHasMemoryOverrideFlag(raw any, depth int) bool {
+	if depth > 5 || raw == nil {
+		return false
+	}
+	switch v := raw.(type) {
+	case []any:
+		for _, item := range v {
+			if valueHasMemoryOverrideFlag(item, depth+1) {
+				return true
+			}
+		}
+	case map[string]any:
+		if b, ok := v["memory_override"].(bool); ok && b {
+			return true
+		}
+		for _, child := range v {
+			switch child.(type) {
+			case map[string]any, []any:
+				if valueHasMemoryOverrideFlag(child, depth+1) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
-func mapHasMemoryOverrideFlag(doc map[string]any) bool {
-	return mapHasBoolOverrideFlag(doc, "memory_override")
+func configDocHasOverrideFlag(doc map[string]any, check func(any, int) bool) bool {
+	if len(doc) == 0 {
+		return false
+	}
+	if check(doc, 0) {
+		return true
+	}
+	if docs, ok := doc["documents"].(map[string]any); ok {
+		if cfgDoc, ok := docs["config"].(map[string]any); ok {
+			if payload, ok := cfgDoc["payload"].(map[string]any); ok && check(payload, 0) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func compactEnvSnapshotJSON(raw string) string {
@@ -369,10 +418,10 @@ func compactConfigSnapshotJSON(raw string) string {
 			keep["generation"] = sub
 		}
 	}
-	if mapHasSecurityOverrideFlag(doc) {
+	if configDocHasOverrideFlag(doc, valueHasSecurityOverrideFlag) {
 		keep["security_override"] = true
 	}
-	if mapHasMemoryOverrideFlag(doc) {
+	if configDocHasOverrideFlag(doc, valueHasMemoryOverrideFlag) {
 		keep["memory_override"] = true
 	}
 	if len(keep) == 0 {
