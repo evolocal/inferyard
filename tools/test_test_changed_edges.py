@@ -161,7 +161,7 @@ def _validate_windows_ci_coverage(
     studio_check_text: str,
 ) -> list[str]:
     required_pkgs = _discover_windows_go_packages(repo_root)
-    win_pr_block = _extract_job_block(studio_check_text, "windows-pr-gate")
+    win_pr_block = _extract_job_block(studio_check_text, "windows-pr-core")
     mq_core_block = _extract_job_block(studio_check_text, "mq-windows-core")
     mq_runtime_block = _extract_job_block(studio_check_text, "mq-windows-runtime")
 
@@ -173,7 +173,7 @@ def _validate_windows_ci_coverage(
         if not any(pkg == p or pkg.startswith(f"{p}/") for p in win_core_prefixes):
             errors.append(f"tools/test_changed.py WIN_CORE_PREFIXES missing Windows package: {pkg}")
         if not _pkg_covered_by_tokens(pkg, pr_tokens):
-            errors.append(f"studio-check.yml windows-pr-gate (FULL_CI) missing Windows package: {pkg}")
+            errors.append(f"studio-check.yml windows-pr-core (FULL_CI) missing Windows package: {pkg}")
         if not _pkg_covered_by_tokens(pkg, mq_tokens):
             errors.append(f"studio-check.yml mq-windows-core/runtime missing Windows package: {pkg}")
     return errors
