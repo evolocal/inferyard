@@ -118,7 +118,12 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 	}
 
 	summaryJSON := compactJSONOr(res, "{}")
-	dirSec, dirMem := detectRunDirOverrides(canonDir)
+	modelPaths := extractRunDirModelPaths(canonDir)
+	modelPath := ""
+	if len(modelPaths) > 0 {
+		modelPath = modelPaths[0]
+	}
+	dirSec, dirMem := detectRunDirOverrides(canonDir, modelPaths...)
 	secOverride := res.SecurityOverride || dirSec
 	memOverride := res.MemoryOverride || dirMem
 	configSnapshotJSON := "{}"
@@ -174,6 +179,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		BundleID:           agentbench.SuiteID,
 		BundleVersion:      bundleVer,
 		ModelName:          modelName,
+		ModelPath:          modelPath,
 		ServedModel:        servedModel,
 		EngineName:         engineName,
 		ContextSize:        contextTier,

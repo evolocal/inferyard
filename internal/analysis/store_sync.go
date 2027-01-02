@@ -233,7 +233,11 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 		sealParams.FinishedAt, sealParams.TelemetryIndexed, sealParams.RunDigest = existing.FinishedAt, true, existing.RunDigest
 		existing.RunDigest = guard(&g, func() (string, error) { return wdb.SealRun(ctx, sealParams) })
 		if g.err == nil {
+			if refreshed, ok, err := wdb.GetRun(ctx, runID); err == nil && ok {
+				return refreshed, nil
+			}
 			existing.TelemetryIndexed = true
+			existing.MemoryOverride = existing.MemoryOverride || sealParams.MemoryOverride
 			if sealParams.SVGOutputsJSON != "" {
 				existing.SVGOutputsJSON = sealParams.SVGOutputsJSON
 			}

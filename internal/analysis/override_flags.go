@@ -4,7 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"inferyard/internal/fileio"
+	"inferyard/internal/toml"
 )
 
 func valueHasSecurityOverrideFlag(raw any, depth int) bool {
@@ -13,6 +17,12 @@ func valueHasSecurityOverrideFlag(raw any, depth int) bool {
 	}
 	switch v := raw.(type) {
 	case []any:
+		for _, item := range v {
+			if valueHasSecurityOverrideFlag(item, depth+1) {
+				return true
+			}
+		}
+	case []map[string]any:
 		for _, item := range v {
 			if valueHasSecurityOverrideFlag(item, depth+1) {
 				return true
@@ -32,7 +42,7 @@ func valueHasSecurityOverrideFlag(raw any, depth int) bool {
 		}
 		for _, child := range v {
 			switch child.(type) {
-			case map[string]any, []any:
+			case map[string]any, []any, []map[string]any:
 				if valueHasSecurityOverrideFlag(child, depth+1) {
 					return true
 				}
@@ -53,13 +63,19 @@ func valueHasMemoryOverrideFlag(raw any, depth int) bool {
 				return true
 			}
 		}
+	case []map[string]any:
+		for _, item := range v {
+			if valueHasMemoryOverrideFlag(item, depth+1) {
+				return true
+			}
+		}
 	case map[string]any:
 		if b, ok := v["memory_override"].(bool); ok && b {
 			return true
 		}
 		for _, child := range v {
 			switch child.(type) {
-			case map[string]any, []any:
+			case map[string]any, []any, []map[string]any:
 				if valueHasMemoryOverrideFlag(child, depth+1) {
 					return true
 				}
@@ -140,6 +156,49 @@ func sourceJSONHasSecurityOverride(modelPath string) bool {
 	return jsonBytesHasOverrideFlag(raw, valueHasSecurityOverrideFlag)
 }
 
+func readTOMLConfigOverrides(path string) (modelPaths []string, secOverride, memOverride bool) {
+	if !fileio.IsRegularFile(path) {
+		return nil, false, false
+	}
+	var raw map[string]any
+	if _, err := toml.DecodeFile(path, &raw); err != nil {
+		return nil, false, false
+	}
+	model := asMap(raw["model"])
+	for _, p := range []string{asString(model["local_path"]), asString(model["path"])} {
+		if t := strings.TrimSpace(p); t != "" && !slices.Contains(modelPaths, t) {
+			modelPaths = append(modelPaths, t)
+		}
+	}
+	return modelPaths, valueHasSecurityOverrideFlag(raw, 0), valueHasMemoryOverrideFlag(raw, 0)
+}
+
+func extractRunDirModelPaths(canonDir string) []string {
+	dir := strings.TrimSpace(canonDir)
+	if dir == "" {
+		return nil
+	}
+	var out []string
+	appendUnique := func(items []string) {
+		for _, p := range items {
+			if t := strings.TrimSpace(p); t != "" && !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	if rawInputs, err := os.ReadFile(filepath.Join(dir, "inputs.json")); err == nil && len(rawInputs) > 0 {
+		appendUnique(extractModelPathsFromConfigBytes(extractInputsConfigBytes(rawInputs)))
+	}
+	if rawCfg, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil && len(rawCfg) > 0 {
+		appendUnique(extractModelPathsFromConfigBytes(rawCfg))
+	}
+	for _, name := range []string{"candidate.toml", "config.toml"} {
+		paths, _, _ := readTOMLConfigOverrides(filepath.Join(dir, name))
+		appendUnique(paths)
+	}
+	return out
+}
+
 func detectRunDirOverrides(canonDir string, extraModelPaths ...string) (secOverride, memOverride bool) {
 	for _, mp := range extraModelPaths {
 		if sourceJSONHasSecurityOverride(mp) {
@@ -159,11 +218,11 @@ func detectRunDirOverrides(canonDir string, extraModelPaths ...string) (secOverr
 			memOverride = true
 		}
 	}
-	checkModelPaths := func(raw []byte) {
+	checkModelPaths := func(paths []string) {
 		if secOverride {
 			return
 		}
-		for _, mp := range extractModelPathsFromConfigBytes(raw) {
+		for _, mp := range paths {
 			if sourceJSONHasSecurityOverride(mp) {
 				secOverride = true
 				return
@@ -174,7 +233,7 @@ func detectRunDirOverrides(canonDir string, extraModelPaths ...string) (secOverr
 		if raw, err := os.ReadFile(filepath.Join(dir, name)); err == nil && len(raw) > 0 {
 			checkBytes(raw)
 			if name == "config.json" {
-				checkModelPaths(raw)
+				checkModelPaths(extractModelPathsFromConfigBytes(raw))
 			}
 		}
 	}
@@ -182,8 +241,18 @@ func detectRunDirOverrides(canonDir string, extraModelPaths ...string) (secOverr
 		checkBytes(rawInputs)
 		if rawCfg := extractInputsConfigBytes(rawInputs); len(rawCfg) > 0 {
 			checkBytes(rawCfg)
-			checkModelPaths(rawCfg)
+			checkModelPaths(extractModelPathsFromConfigBytes(rawCfg))
 		}
+	}
+	for _, name := range []string{"candidate.toml", "config.toml"} {
+		paths, tomlSec, tomlMem := readTOMLConfigOverrides(filepath.Join(dir, name))
+		if tomlSec {
+			secOverride = true
+		}
+		if tomlMem {
+			memOverride = true
+		}
+		checkModelPaths(paths)
 	}
 	return secOverride, memOverride
 }

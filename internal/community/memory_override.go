@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
+
+	"inferyard/internal/fileio"
+	"inferyard/internal/toml"
 )
 
 func detectMemoryOverrideFromJSON(raw []byte) bool {
@@ -28,13 +31,19 @@ func valueHasMemoryOverride(raw any, depth int) bool {
 				return true
 			}
 		}
+	case []map[string]any:
+		for _, item := range v {
+			if valueHasMemoryOverride(item, depth+1) {
+				return true
+			}
+		}
 	case map[string]any:
 		if b, ok := v["memory_override"].(bool); ok && b {
 			return true
 		}
 		for _, child := range v {
 			switch child.(type) {
-			case map[string]any, []any:
+			case map[string]any, []any, []map[string]any:
 				if valueHasMemoryOverride(child, depth+1) {
 					return true
 				}
@@ -62,6 +71,16 @@ func detectRunMemoryOverride(runDir, configSnapshotJSON string) bool {
 			return true
 		}
 		if rawCfg := extractInputsDocFromBytes(rawInputs, "config"); len(rawCfg) > 0 && detectMemoryOverrideFromJSON(rawCfg) {
+			return true
+		}
+	}
+	for _, name := range []string{"candidate.toml", "config.toml"} {
+		p := filepath.Join(dir, name)
+		if !fileio.IsRegularFile(p) {
+			continue
+		}
+		var doc map[string]any
+		if _, err := toml.DecodeFile(p, &doc); err == nil && valueHasMemoryOverride(doc, 0) {
 			return true
 		}
 	}

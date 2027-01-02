@@ -831,6 +831,8 @@ func projectVerifiedRun(runDir string, preloaded *StudioRunInput, opts ProjectOp
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
+	origPreloaded := preloaded
+	var unindexedRec *store.RunRecord
 	if wdb, rec, closeFn, found := findSealedStoreRun(context.Background(), opts.WorkspaceDB, runDir, opts.RunID); found {
 		defer closeFn()
 		if rec.Diagnostic {
@@ -838,13 +840,13 @@ func projectVerifiedRun(runDir string, preloaded *StudioRunInput, opts ProjectOp
 		}
 		if rec.TelemetryIndexed {
 			sub, err := projectStoreRunWithDir(context.Background(), wdb, rec.RunID, runDir, opts)
-			if err == nil && preloaded != nil {
-				sub.SecurityOverride = sub.SecurityOverride || preloaded.SecurityOverride
-				sub.LaunchConfig = applyMemoryOverrideToLaunchConfig(sub.LaunchConfig, preloaded.MemoryOverride)
+			if err == nil {
+				applySealedStoreOverrides(&sub, nil, preloaded)
 			}
 			return sub, err
 		}
-		manifestSHA, preloaded = rec.RunDigest, nil
+		rc := rec
+		manifestSHA, preloaded, unindexedRec = rec.RunDigest, nil, &rc
 	}
 	var in StudioRunInput
 	if preloaded != nil {
@@ -853,7 +855,11 @@ func projectVerifiedRun(runDir string, preloaded *StudioRunInput, opts ProjectOp
 		return SubmissionPayload{}, err
 	}
 	backfillStudioRunHardware(runDir, &in)
-	return buildSubmission(manifestSHA, runDir, in, nil, nil, nil, nil, visibility, note, opts)
+	sub, err := buildSubmission(manifestSHA, runDir, in, nil, nil, nil, nil, visibility, note, opts)
+	if err == nil {
+		applySealedStoreOverrides(&sub, unindexedRec, origPreloaded)
+	}
+	return sub, err
 }
 
 func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (SubmissionPayload, error) {
@@ -883,77 +889,6 @@ func ResolveRunShareDigest(ctx context.Context, wsDB *store.WorkspaceDB, runDir,
 		return "", fmt.Errorf("missing_run_dir")
 	}
 	return ManifestSHA256(trimmedDir)
-}
-
-func findSealedStoreRun(ctx context.Context, provided *store.WorkspaceDB, runDir, runID string) (*store.WorkspaceDB, store.RunRecord, func(), bool) {
-	if provided != nil {
-		if rec, found, err := lookupSealedStoreRun(ctx, provided, runDir, runID); err == nil && found {
-			return provided, rec, func() {}, true
-		}
-	}
-	wsDir := discoverOwningWorkspaceDir(runDir)
-	if wsDir == "" || (provided != nil && provided.DB() != nil && canonicalDirPath(filepath.Dir(provided.DB().Path())) == canonicalDirPath(wsDir)) {
-		return nil, store.RunRecord{}, func() {}, false
-	}
-	wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{RootDir: wsDir, AllowDeleteFallback: true})
-	if err != nil {
-		return nil, store.RunRecord{}, func() {}, false
-	}
-	if rec, found, err := lookupSealedStoreRun(ctx, wdb, runDir, runID); err == nil && found {
-		return wdb, rec, func() { _ = wdb.Close() }, true
-	}
-	_ = wdb.Close()
-	return nil, store.RunRecord{}, func() {}, false
-}
-
-func lookupSealedStoreRun(ctx context.Context, wdb *store.WorkspaceDB, runDir, runID string) (store.RunRecord, bool, error) {
-	canonDir := canonicalDirPath(runDir)
-	for _, p := range collectNonEmpty(canonDir, filepath.Clean(strings.TrimSpace(runDir))) {
-		if p != "." {
-			if rec, found, err := wdb.GetRunByPath(ctx, p); err != nil {
-				return store.RunRecord{}, false, err
-			} else if found {
-				return rec, rec.Sealed && store.IsValidHexSHA256(rec.RunDigest), nil
-			}
-		}
-	}
-	if trimmedID := strings.TrimSpace(runID); trimmedID != "" {
-		if cand, ok, err := wdb.GetRun(ctx, trimmedID); err != nil {
-			return store.RunRecord{}, false, err
-		} else if ok && (canonDir == "" || strings.HasPrefix(cand.RunPath, "db://") || canonicalDirPath(cand.RunPath) == canonDir) {
-			return cand, cand.Sealed && store.IsValidHexSHA256(cand.RunDigest), nil
-		}
-	}
-	return store.RunRecord{}, false, nil
-}
-
-func discoverOwningWorkspaceDir(runDir string) string {
-	for cur, i := canonicalDirPath(runDir), 0; i < 4 && cur != "" && filepath.Dir(cur) != cur; i++ {
-		cur = filepath.Dir(cur)
-		prepPath := filepath.Join(cur, "preparation.json")
-		if fileio.IsRegularNonSymlink(prepPath) && fileio.IsRegularNonSymlink(filepath.Join(cur, store.WorkspaceDBFileName)) {
-			var doc struct{ Kind string }
-			if raw, err := os.ReadFile(prepPath); err == nil && json.Unmarshal(raw, &doc) == nil && doc.Kind == "community_init.v1" {
-				return cur
-			}
-		}
-	}
-	return ""
-}
-
-func canonicalDirPath(p string) string {
-	trimmed := strings.TrimSpace(p)
-	if trimmed == "" || strings.HasPrefix(trimmed, "db://") {
-		return ""
-	}
-	abs, err := filepath.Abs(trimmed)
-	if err != nil {
-		return filepath.Clean(trimmed)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
-	}
-	return filepath.Clean(abs)
 }
 
 func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string, opts ProjectOptions) (SubmissionPayload, error) {
