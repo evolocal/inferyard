@@ -170,6 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           mise exec -- go test -count=1 ./internal/governance
+          python3 tools/check_repo_hygiene.py --tracked
 
   linux-pr-gate:
     name: studio linux fast (ubuntu-24.04)
