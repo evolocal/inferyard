@@ -139,11 +139,8 @@ func TestC3ServicesRunningMergedAgentDockAndWorkbenchHeadless(t *testing.T) {
 	f.drain(t, "dock one-click connect codex")
 	t1Must(t, len(f.applied) == 1 && f.applied[0] == (clientApplyCall{id: "codex", model: ""}), "dock connect applied=%+v", f.applied)
 	requireTexts(t, f.tt, trf("services.tab.clients_count", "count", 3))
-
-	click(t, f.tt, trf("services.card.clients_dock.disconnect_for", "client", "Codex"))
-	f.drain(t, "dock one-click disconnect codex")
-	t1Must(t, slices.Equal(f.restored, []string{"codex"}), "dock disconnect restored=%v", f.restored)
-	requireTexts(t, f.tt, trf("services.tab.clients_count", "count", 2))
+	requireFind(t, f.tt, trf("services.clients.action.launch", "client", "Codex"))
+	requireNoTexts(t, f.tt, trf("services.card.clients_dock.disconnect_for", "client", "Codex"))
 
 	click(t, f.tt, tr("services.card.clients_dock.manage_all"))
 	f.drain(t, "switch to clients tab via dock link")
@@ -360,11 +357,8 @@ func TestOverviewRunningServiceShowsAgentDockAndRefreshesHeadless(t *testing.T) 
 	f.drain(t, "overview dock one-click connect codex")
 	t1Must(t, len(f.applied) == 1 && f.applied[0] == (clientApplyCall{id: "codex", model: ""}), "overview dock applied=%+v", f.applied)
 	requireTexts(t, f.tt, trf("services.clients.connected_count", "count", 3))
-
-	click(t, f.tt, trf("services.card.clients_dock.disconnect_for", "client", "Codex"))
-	f.drain(t, "overview dock one-click disconnect codex")
-	t1Must(t, slices.Equal(f.restored, []string{"codex"}), "overview dock restored=%v", f.restored)
-	requireTexts(t, f.tt, trf("services.clients.connected_count", "count", 2))
+	requireFind(t, f.tt, trf("services.clients.action.launch", "client", "Codex"))
+	requireNoTexts(t, f.tt, trf("services.card.clients_dock.disconnect_for", "client", "Codex"))
 
 	rsvc := runningStandaloneSvc("svc-remote", "Remote-Qwen.gguf", "llama.cpp · CUDA", "llama-cpp", 32768, 48857)
 	f.s.nodes.activeID = "node-remote"

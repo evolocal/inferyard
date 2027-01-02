@@ -424,7 +424,7 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		}
 		return s.startTransferDownload("engine", task.SourceUrl, "", "", "", task.DisplayName, "", false, 0, expectedSHA, replaced, retry, s.downloadEngine)
 	default:
-		return s.startTransferDownload("model", task.SourceUrl, task.RequestedSourceUrl, "", "", "", tokenEnv, allowUnsafe, 0, "", nil, retry, s.download)
+		return s.retryModelDownload(task, tokenEnv, allowUnsafe, retry)
 	}
 }
 func (s *Service) Downloads() []DownloadTask {

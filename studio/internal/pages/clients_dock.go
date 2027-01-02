@@ -380,12 +380,12 @@ func (s *viewState) renderRunningServiceDockAction(cs core.ClientStatus, isLive,
 	}
 
 	if connected {
-		if cs.CanRestore {
-			compactAction(design.ButtonOutline, nil, tr("services.card.clients_dock.disconnect"), trf("services.card.clients_dock.disconnect_for", "client", name), restoring, s.act(func() { s.restoreClientFromUI(cs) }))
-			return
-		}
 		if cs.CanLaunch {
 			compactAction(design.ButtonSecondary, remixicon.Play, tr("services.clients.row.launch"), trf("services.clients.action.launch", "client", name), launching, s.act(func() { s.clients.selectedModel = ""; s.launchClientFromUI(cs) }))
+			return
+		}
+		if cs.CanRestore {
+			compactAction(design.ButtonOutline, nil, tr("services.card.clients_dock.disconnect"), trf("services.card.clients_dock.disconnect_for", "client", name), restoring, s.act(func() { s.restoreClientFromUI(cs) }))
 			return
 		}
 		return

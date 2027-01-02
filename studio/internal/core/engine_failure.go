@@ -202,6 +202,13 @@ func buildClassifiedEngineAPIError(f supervisor.StartFailure, exitCode int, sign
 				Message: l10n.TR("core.engine.err.oom"),
 				Details: details,
 			}
+		} else if hint == ExitHintPortInUse {
+			details["exit_hint"] = ExitHintPortInUse
+			apiErr = &ApiError{
+				Code:    "engine_port_in_use",
+				Message: l10n.TR("core.engine.err.port_in_use"),
+				Details: details,
+			}
 		} else {
 			if hint != "" {
 				details["exit_hint"] = hint

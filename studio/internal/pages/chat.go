@@ -465,7 +465,7 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 					vStack(rel.Group, func() {
 						if hasThink {
 							vis, settled := pick(thinkBuf != nil, swpMap(thinkBuf, (*design.StreamBuffer).VisibleText), thinkText), thinkBuf == nil || thinkBuf.Settled()
-							expanded, canToggle, sec := pick(hiddenThink, v.chatThinkingExpanded(msg.ID), v.chatThinkingExpanded(msg.ID) || isThinking || !settled), !isThinking || hiddenThink, swpFmt("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0)
+							expanded, canToggle, sec := chatThinkingShouldStayExpanded(msg, hiddenThink, v.chatThinkingExpanded(msg.ID), isThinking, settled, hasVisBody), !isThinking || hiddenThink, swpFmt("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0)
 							title := chatThinkingHeaderTitle(hiddenThink && !expanded, isThinking, msg.Metrics.ThinkingMs, sec)
 							vStack(rel.Atomic, func() {
 								baseFg := pick(hiddenThink && !isThinking && !expanded, clr.FgTertiary, clr.FgSecondary)
@@ -486,8 +486,7 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 								collapseReveal("chat-think-body-"+msg.ID, expanded && swpTrim(vis) != "", rel.Atomic, func() { swpRow("", swpDo(thBar, thB), thSt) })
 							}).Key("chat-think-" + msg.ID)
 						}
-						mdF := func() { v.chatMarkdownBlocks(msg.ID, visibleBody, bodyBuf) }
-						emitIf(hasVisBody, func() { vStack(rel.Group, mdF).Key("chat-content-" + msg.ID).Style(swpMin0) })
+						v.renderChatAssistantBodyAndNotices(msg, visibleBody, bodyBuf, hasVisBody)
 					}).Style(swpMin0)
 				}
 				if waitBuf != nil {

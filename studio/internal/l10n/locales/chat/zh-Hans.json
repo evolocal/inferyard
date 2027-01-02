@@ -55,6 +55,7 @@
   "chat.notice.remote_unmapped": "远端机器 {machine} 的模型服务尚未建立本地映射端口，建立后即可直接对话。",
   "chat.notice.target_stopped": "原模型 {model} 已停止。",
   "chat.notice.target_stopped_online_full": "原模型 {origin} 已停止，当前在线服务为 {target}。",
+  "chat.notice.truncated_length": "已达到本次最大输出 token 上限，回答可能不完整；可在「对话参数」中调高上限后重新生成。",
   "chat.params.active_target": "当前模型服务",
   "chat.params.custom": "自定义",
   "chat.params.max_tokens": "最大输出 token",

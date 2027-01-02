@@ -35,6 +35,7 @@ type (
 		CompletionTokens          int      `json:"completion_tokens,omitempty"`
 		ThinkingMs                int64    `json:"thinking_ms,omitempty"`
 		ThinkingHiddenByDefault   bool     `json:"thinking_hidden_by_default,omitempty"`
+		FinishReason              string   `json:"finish_reason,omitempty"`
 	}
 	ChatMessage struct {
 		ID                      string            `json:"id"`
@@ -124,7 +125,6 @@ type (
 func (m ChatTurnMetrics) Clone() ChatTurnMetrics { return clone(m) }
 func (m ChatMessage) Clone() ChatMessage         { return clone(m) }
 func (s ChatSession) Clone() ChatSession         { return clone(s) }
-func DefaultChatParams() ChatParams              { return ChatParams{Temperature: 0.7, TopP: 0.9, MaxTokens: 2048} }
 func validPositiveRate(r float64) bool           { return !math.IsNaN(r) && !math.IsInf(r, 0) && r > 0 }
 func truncateErrorText(s string) string {
 	s = strings.TrimSpace(s)
@@ -132,17 +132,6 @@ func truncateErrorText(s string) string {
 		return string(r[:240]) + "…"
 	}
 	return s
-}
-func normalizeChatParams(p ChatParams) ChatParams {
-	tempInvalid := math.IsNaN(p.Temperature) || math.IsInf(p.Temperature, 0) || p.Temperature < 0 || p.Temperature > 2
-	topPInvalid := math.IsNaN(p.TopP) || math.IsInf(p.TopP, 0) || p.TopP <= 0 || p.TopP > 1
-	return ChatParams{
-		SystemPrompt: p.SystemPrompt,
-		ThinkingMode: p.ThinkingMode,
-		Temperature:  pick(tempInvalid, 0.7, p.Temperature),
-		TopP:         pick(topPInvalid, 0.9, p.TopP),
-		MaxTokens:    pick(p.MaxTokens < 64 || p.MaxTokens > 65536, 2048, p.MaxTokens),
-	}
 }
 func extractJSONErrorText(raw json.RawMessage) string {
 	trimmed := bytes.TrimSpace(raw)
@@ -233,7 +222,7 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 	if u := strings.TrimSpace(req.Prompt); u != "" {
 		msgs = append(msgs, map[string]string{"role": "user", "content": u})
 	}
-	payload := map[string]any{"model": strings.TrimSpace(req.Model), "messages": msgs, "stream": true, "stream_options": map[string]any{"include_usage": true}, "temperature": p.Temperature, "top_p": p.TopP, "max_tokens": p.MaxTokens}
+	payload := map[string]any{"model": strings.TrimSpace(req.Model), "messages": msgs, "stream": true, "stream_options": map[string]any{"include_usage": true}, "temperature": p.Temperature, "top_p": p.TopP, "max_tokens": effectiveChatMaxTokens(p)}
 	applyChatThinkingPayload(payload, req.EngineFamily, p.ThinkingMode)
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -319,7 +308,11 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 				ft, fc := splitter.Flush()
 				tPart, cPart = tPart+ft, cPart+fc
 			}
-			sawFinish = sawFinish || isJSON || strings.TrimSpace(ch.FinishReason) != ""
+			if fr := strings.TrimSpace(ch.FinishReason); fr != "" {
+				metrics.FinishReason, sawFinish = fr, true
+			} else {
+				sawFinish = sawFinish || isJSON
+			}
 			emit(cmp.Or(msg.ReasoningContent, msg.Reasoning)+tPart, cPart)
 		}
 		return nil

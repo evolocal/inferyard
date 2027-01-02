@@ -922,7 +922,7 @@ func executeModelBundle(ctx context.Context, client *HTTPClient, items []stagedB
 	bundleOutPath, publishedFiles, createdDirs := outPath, []string(nil), []string(nil)
 	defer func() {
 		if retErr != nil {
-			cleanupFailedBundle(bundleOutPath, opts.Resume, allowedParts, publishedFiles, createdDirs)
+			cleanupFailedBundle(bundleOutPath, shouldPreserveFailedBundleParts(opts.Resume, retErr), allowedParts, publishedFiles, createdDirs)
 		}
 	}()
 	var combinedTotal *int64

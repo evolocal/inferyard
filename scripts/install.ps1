@@ -232,7 +232,7 @@ InferYard Studio already includes the inferyard CLI at:
 
 Refusing to install a duplicate standalone binary to avoid PATH conflicts.
 Choose one of:
-  1. Enable CLI integration in InferYard Studio (Settings -> CLI)
+  1. Enable CLI integration in InferYard Studio (Settings -> Desktop & Background -> Command-Line Tool)
   2. Re-run with -LinkStudio to put Studio's CLI bin directory on your user PATH
   3. Re-run with -ForceStandalone to install a separate standalone binary
 "@
