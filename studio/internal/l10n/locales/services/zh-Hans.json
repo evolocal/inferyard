@@ -50,7 +50,7 @@
   "services.empty.quickstart_title": "可快速启动的本地模型",
   "services.empty.quickstart_sub": "按此刻实测可用内存排序，支持一键启动",
   "services.empty.quickstart_none_title": "尚未安装本地模型",
-  "services.empty.quickstart_none_desc": "下载适配本机内存的模型后，即可通过统一本地网关 127.0.0.1:11436/v1 一键对接 Magpie、Codex、Dima 与 Pi。",
+  "services.empty.quickstart_none_desc": "下载适配本机内存的模型后，即可通过统一本地网关 127.0.0.1:11435/v1 一键对接 Magpie、Codex、Dima 与 Pi。",
   "services.params.empty.title": "尚未安装本地模型与运行环境",
   "services.params.empty.desc": "下载推荐模型时会自动配齐兼容运行环境与默认参数，装完即可一键启动，无需手动调参。",
   "services.params.empty.browse": "浏览推荐模型",

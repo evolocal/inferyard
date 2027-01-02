@@ -631,7 +631,7 @@ func downloadFileOnce(ctx context.Context, opts downloadFileOpts) (downloadFileR
 	}
 	outcome, err := (&downloadJob{opts, client, headers, authOrigin, offset, chunkBytes, adaptiveChunk, useTotal, concurrency, maxRetries, incReason, stage}).execute(ctx)
 	if err != nil {
-		if !opts.Resume {
+		if !shouldPreserveFailedBundleParts(opts.Resume, err) {
 			_ = os.Remove(opts.DestPath)
 		}
 		return downloadFileResult{}, err

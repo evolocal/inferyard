@@ -32,13 +32,22 @@ func insufficientDiskSpaceError(modelBytes, freeBytes int64) *ApiError {
 	}
 }
 
+func localDiskFreeForRoot(root string, fallback *int64) *int64 {
+	if strings.TrimSpace(root) != "" {
+		if free := localDiskFreeBytesFn(root); free != nil {
+			return free
+		}
+		if free := localDiskFreeBytesFn(filepath.Dir(root)); free != nil {
+			return free
+		}
+	}
+	return fallback
+}
+
 func (s *Service) localModelDiskFreeBytes() *int64 {
 	u := s.userSettings()
 	if root := s.modelsRoot(u); root != nil && strings.TrimSpace(*root) != "" {
-		if free := localDiskFreeBytesFn(*root); free != nil {
-			return free
-		}
-		if free := localDiskFreeBytesFn(filepath.Dir(*root)); free != nil {
+		if free := localDiskFreeForRoot(*root, nil); free != nil {
 			return free
 		}
 	}
@@ -46,19 +55,26 @@ func (s *Service) localModelDiskFreeBytes() *int64 {
 }
 
 func (s *Service) checkLocalModelDiskSpace(sourceURL string, knownBytes int64) *ApiError {
+	return checkLocalModelDiskSpaceWithFree(s.localModelDiskFreeBytes(), sourceURL, knownBytes, 0)
+}
+
+func checkLocalModelDiskSpaceWithFree(free *int64, sourceURL string, knownBytes, existingPartBytes int64) *ApiError {
 	totalBytes := knownBytes
 	if totalBytes <= 0 && strings.TrimSpace(sourceURL) != "" {
 		totalBytes = int64Val(catalogTotalBytes(sourceURL))
 	}
-	if totalBytes <= 0 {
+	if totalBytes <= 0 || free == nil || *free < 0 {
 		return nil
 	}
-	free := s.localModelDiskFreeBytes()
-	if free == nil || *free < 0 {
-		return nil
+	effectiveBytes := totalBytes
+	if existingPartBytes > 0 {
+		if existingPartBytes >= totalBytes {
+			return nil
+		}
+		effectiveBytes = totalBytes - existingPartBytes
 	}
-	if *free < catalog.DefaultMinDiskBytes(totalBytes) {
-		return insufficientDiskSpaceError(totalBytes, *free)
+	if *free < catalog.DefaultMinDiskBytes(effectiveBytes) {
+		return insufficientDiskSpaceError(effectiveBytes, *free)
 	}
 	return nil
 }

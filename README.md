@@ -39,7 +39,7 @@
 Download the installer for macOS, Windows, or Linux from [evolocal.ai](https://evolocal.ai/#inferyard) (served via Cloudflare R2 with automatic fallback) or [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest). Every Studio package bundles the matching `inferyard` CLI and keeps it synchronized automatically when Studio updates, avoiding duplicate installs:
 
 - **Windows:** the installer places `inferyard.exe` in `{app}\bin` and adds `{app}\bin` to your user `PATH` automatically.
-- **macOS & Linux:** open **Settings → General → Command-Line Tool (`inferyard`)** to link the bundled CLI to `~/.local/bin/inferyard` and configure your shell `PATH` in one click (auto-detecting and taking over existing standalone installs).
+- **macOS & Linux:** open **Settings → Desktop & Background → Command-Line Tool (`inferyard`)** to link the bundled CLI to `~/.local/bin/inferyard` and configure your shell `PATH` in one click (auto-detecting and taking over existing standalone installs).
 
 Open **Models → Recommended** to get a model running, or switch to **Benchmark** to run a task set.
 
@@ -60,11 +60,18 @@ irm https://updates.evolocal.ai/install.ps1 | iex
 ```sh
 inferyard --version
 inferyard doctor            # Check active CLI, Studio bundle, and PATH conflicts
+inferyard device-check      # Inspect local hardware and recommended engines
+inferyard eval <hf-or-modelscope-url> --suite zh-smoke --dry-run
+inferyard eval <hf-or-modelscope-url> --suite zh-smoke
+inferyard launch --list     # List coding-agent clients ready to connect to a running service
 inferyard update            # Self-update standalone CLI (Studio-managed CLI updates via Studio)
-inferyard init --out ./ws
 inferyard --help
+```
 
-# Preview or clean workspace intermediates / completed matrix raw artifacts
+For manual workspace setup, cleanup, or multi-candidate batch runs:
+
+```sh
+inferyard init --out ./ws
 inferyard clean --workspace ./ws --dry-run
 inferyard clean --workspace ./ws --scope all --yes
 inferyard clean --matrix-dir ./mx-out --scope all --yes

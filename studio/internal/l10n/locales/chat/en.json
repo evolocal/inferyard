@@ -55,6 +55,7 @@
   "chat.notice.remote_unmapped": "The model service on remote machine {machine} has no local port mapping yet. Open one to start chatting.",
   "chat.notice.target_stopped": "The original model {model} has stopped.",
   "chat.notice.target_stopped_online_full": "The original model {origin} has stopped. Online service: {target}.",
+  "chat.notice.truncated_length": "Reached the max output token limit before completing the answer. Raise Max Output Tokens in Chat Parameters and regenerate.",
   "chat.params.active_target": "Active Model Service",
   "chat.params.custom": "Custom",
   "chat.params.max_tokens": "Max Output Tokens",

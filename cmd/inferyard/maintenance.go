@@ -383,8 +383,8 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 	}
 	relinkHint := func(s, st string) string {
 		return pick(cfg.GOOS == "windows",
-			fmt.Sprintf(`Remove "%s" and ensure "%s" is on your user PATH (or enable CLI in InferYard Studio Settings -> CLI).`, s, osDirName(st, cfg.GOOS)),
-			fmt.Sprintf(`rm "%s" && ln -sf "%s" "%s" (or enable CLI in InferYard Studio Settings -> CLI).`, s, st, s))
+			fmt.Sprintf(`Remove "%s" and ensure "%s" is on your user PATH (or enable CLI in InferYard Studio Settings -> Desktop & Background -> Command-Line Tool).`, s, osDirName(st, cfg.GOOS)),
+			fmt.Sprintf(`rm "%s" && ln -sf "%s" "%s" (or enable CLI in InferYard Studio Settings -> Desktop & Background -> Command-Line Tool).`, s, st, s))
 	}
 	for _, e := range rep.Installations {
 		if e.DanglingSymlink {
@@ -423,7 +423,7 @@ func runDoctorScan(ctx context.Context, cfg doctorScanConfig) doctorReport {
 	}
 	if len(allPaths) > 1 && len(rep.Issues) == 0 {
 		addIssue("multiple_installations", fmt.Sprintf("Detected %d distinct inferyard installations.", len(allPaths)), allPaths...)
-		addRem(pick(len(rep.StudioInstallations) > 0, "Use InferYard Studio's bundled CLI (Settings -> CLI) and remove extra standalone copies.", "Keep a single inferyard installation and remove extra copies."))
+		addRem(pick(len(rep.StudioInstallations) > 0, "Use InferYard Studio's bundled CLI (Settings -> Desktop & Background -> Command-Line Tool) and remove extra standalone copies.", "Keep a single inferyard installation and remove extra copies."))
 	}
 	if len(rep.Issues) > 0 {
 		rep.Status = doctorStatusConflict
@@ -576,7 +576,7 @@ func executeUpdate(ctx context.Context, opts updateOptions) (updateResult, int) 
 	fail := func(msg string) (updateResult, int) { res.Status, res.Error = "error", msg; return res, exitError }
 	if !opts.Check {
 		if msg, ok := map[string][2]string{
-			installOwnershipStudio: {"managed_by_studio", "This inferyard CLI is bundled with InferYard Studio. Update it using InferYard Studio's built-in updater (Settings -> Updates)."},
+			installOwnershipStudio: {"managed_by_studio", "This inferyard CLI is bundled with InferYard Studio. Update it using InferYard Studio's built-in updater (Settings -> Desktop & Background -> Software Update)."},
 			installOwnershipDev:    {"managed_by_dev", "Refusing to self-update a development build. Rebuild from source or install a standalone release."},
 		}[opts.Info.ManagedBy]; ok {
 			res.Status, res.Message = msg[0], msg[1]

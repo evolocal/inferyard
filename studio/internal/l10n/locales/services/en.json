@@ -50,7 +50,7 @@
   "services.empty.quickstart_title": "Quick-Start Local Models",
   "services.empty.quickstart_sub": "Ranked by live available memory for one-click launch",
   "services.empty.quickstart_none_title": "No Local Models Installed Yet",
-  "services.empty.quickstart_none_desc": "Download a model that fits your hardware to serve over the local gateway (127.0.0.1:11436/v1) and connect Magpie, Codex, Dima, or Pi in one click.",
+  "services.empty.quickstart_none_desc": "Download a model that fits your hardware to serve over the local gateway (127.0.0.1:11435/v1) and connect Magpie, Codex, Dima, or Pi in one click.",
   "services.params.empty.title": "No Local Model or Runtime Yet",
   "services.params.empty.desc": "Downloading a recommended model automatically installs a compatible runtime with safe defaults—no manual tuning required.",
   "services.params.empty.browse": "Browse Recommended Models",

@@ -382,7 +382,7 @@ main() {
     if [ -n "$DETECTED_STUDIO_CLI" ]; then
       printf 'Error: InferYard Studio already includes the inferyard CLI at:\n  %s\n\n' "$DETECTED_STUDIO_CLI" >&2
       printf 'Refusing to install a duplicate standalone binary to avoid PATH conflicts.\nChoose one of:\n' >&2
-      printf '  1. Enable CLI integration in InferYard Studio (Settings -> CLI)\n' >&2
+      printf '  1. Enable CLI integration in InferYard Studio (Settings -> Desktop & Background -> Command-Line Tool)\n' >&2
       printf '  2. Re-run with --link-studio to symlink %s to Studio\n' "$TARGET_BIN" >&2
       printf '  3. Re-run with --force-standalone to install a separate standalone binary\n' >&2
       exit 1

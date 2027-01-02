@@ -39,7 +39,7 @@
 从 [evolocal.ai](https://evolocal.ai/zh#inferyard)（经 Cloudflare R2 分发并自动回退）或 [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) 下载 macOS、Windows 或 Linux 安装包。Studio 安装包已内置同版本 `inferyard` CLI，并随 Studio 自更新自动同步，避免同机双版本：
 
 - **Windows：** 安装器将 `inferyard.exe` 安装至 `{app}\bin`，并自动将 `{app}\bin` 目录加入用户 `PATH`。
-- **macOS 与 Linux：** 打开 **设置 → 通用 → 命令行工具（`inferyard`）** 一键链接至 `~/.local/bin/inferyard` 并自动配置 shell `PATH`（支持自动检测与接管已有独立版）。
+- **macOS 与 Linux：** 打开 **设置 → 桌面与后台 → 命令行工具（`inferyard`）** 一键链接至 `~/.local/bin/inferyard` 并自动配置 shell `PATH`（支持自动检测与接管已有独立版）。
 
 打开 **模型 → 推荐** 即可快速启动模型，或切换到 **测评** 运行测评题集。
 
@@ -60,11 +60,18 @@ irm https://updates.evolocal.ai/install.ps1 | iex
 ```sh
 inferyard --version
 inferyard doctor            # 检查当前生效 CLI、Studio 内置版与 PATH 多版本冲突
+inferyard device-check      # 检查本机硬件与推荐推理引擎
+inferyard eval <hf-or-modelscope-url> --suite zh-smoke --dry-run
+inferyard eval <hf-or-modelscope-url> --suite zh-smoke
+inferyard launch --list     # 查看可一键接入本地服务的客户端列表
 inferyard update            # 独立版自动更新（Studio 托管版由 Studio 统一更新）
-inferyard init --out ./ws
 inferyard --help
+```
 
-# 预览或清理工作区中间产物 / 已完成的矩阵测评原始产物
+如需手动初始化工作区、清理产物或运行多候选批量矩阵测评：
+
+```sh
+inferyard init --out ./ws
 inferyard clean --workspace ./ws --dry-run
 inferyard clean --workspace ./ws --scope all --yes
 inferyard clean --matrix-dir ./mx-out --scope all --yes

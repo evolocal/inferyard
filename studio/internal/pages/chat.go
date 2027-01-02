@@ -465,13 +465,13 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 					vStack(rel.Group, func() {
 						if hasThink {
 							vis, settled := pick(thinkBuf != nil, swpMap(thinkBuf, (*design.StreamBuffer).VisibleText), thinkText), thinkBuf == nil || thinkBuf.Settled()
-							expanded, canToggle, sec := pick(hiddenThink, v.chatThinkingExpanded(msg.ID), v.chatThinkingExpanded(msg.ID) || isThinking || !settled), !isThinking || hiddenThink, swpFmt("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0)
+							expanded, canToggle, sec := v.chatThinkingEffectiveExpanded(msg, hiddenThink, isThinking, settled, hasVisBody), !isThinking || hiddenThink, swpFmt("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0)
 							title := chatThinkingHeaderTitle(hiddenThink && !expanded, isThinking, msg.Metrics.ThinkingMs, sec)
 							vStack(rel.Atomic, func() {
 								baseFg := pick(hiddenThink && !isThinking && !expanded, clr.FgTertiary, clr.FgSecondary)
 								fg, ic := s.Of(s.TextColor(baseFg), styleIf(canToggle, s.GroupHover(s.TextColor(clr.FgPrimary)))), pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)
 								toggle := ui.Row().Key("chat-think-toggle-"+msg.ID).Group().Style(s.AlignSelf(s.Start), s.MinHeight(pick(hiddenThink, t.Control.XS, t.Control.SM)), s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(0, in.ControlCompact, 0, in.ControlY), s.Radius(t.Radius.SM), styleIf(canToggle, s.Hover(s.Background(clr.SurfaceHover)))).Role(ui.RoleButton).Focusable().Label(title)
-								onTog := v.withNotify(func() { setMap(&v.chat.expandedThinking, msg.ID, !v.chatThinkingExpanded(msg.ID)) })
+								onTog := v.withNotify(func() { setMap(&v.chat.expandedThinking, msg.ID, !expanded) })
 								emitIf(canToggle, func() { guardElementPress(toggle); toggle.OnClick(onTog) })
 								tSt := s.Of(s.FontWeight(500), s.FontSize(t.Type.Caption), s.FontFeatures("tnum"), fg, swp1L)
 								t1, t2, t3 := func() {
@@ -486,8 +486,7 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 								collapseReveal("chat-think-body-"+msg.ID, expanded && swpTrim(vis) != "", rel.Atomic, func() { swpRow("", swpDo(thBar, thB), thSt) })
 							}).Key("chat-think-" + msg.ID)
 						}
-						mdF := func() { v.chatMarkdownBlocks(msg.ID, visibleBody, bodyBuf) }
-						emitIf(hasVisBody, func() { vStack(rel.Group, mdF).Key("chat-content-" + msg.ID).Style(swpMin0) })
+						v.renderChatAssistantBodyAndNotices(msg, visibleBody, bodyBuf, hasVisBody)
 					}).Style(swpMin0)
 				}
 				if waitBuf != nil {
@@ -594,7 +593,7 @@ func (v *viewState) chatComposer() {
 				}
 				design.TooltipGroup(ui.Row().Key("chat-composer-toolbar").Style(fillMin0, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight)), func() {
 					if sess != nil {
-						thinkSw := design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), tr("chat.thinking.label")).Key("chat-thinking-switch").Disabled(offline)
+						thinkSw := design.Switch(bindSignal(&sess.Params.ThinkingMode, true, v.chatToggleThinking), tr("chat.thinking.label")).Key("chat-thinking-switch").Disabled(offline)
 						design.Tooltip(thinkSw, tr("chat.params.thinking_desc"))
 						summary, pLbl, slIc, fg := trf("chat.composer.params_chip", "temp", swpFmt("%.2g", sess.Params.Temperature), "max", sess.Params.MaxTokens), tr("chat.action.params"), remixicon.SlidersHorizontal, s.Of(s.TextColor(clr.FgSecondary), s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)))
 						p1, p2 := func() { design.Icon(slIc).Style(s.Width(12), s.Height(12), swpNoShr, fg).Role(ui.RoleNone) }, func() { ui.Text(summary).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), fg, swp1LMin0) }

@@ -166,6 +166,32 @@ func ensureBundleSubdirs(root *os.Root, dir string, created *[]string) error {
 	return nil
 }
 
+func shouldPreserveFailedBundleParts(resume bool, err error) bool {
+	if resume {
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	var prep *PreparationError
+	if errors.As(err, &prep) && prep != nil {
+		switch prep.Reason {
+		case modelguard.ErrorCodeBlocked,
+			"insufficient_disk_space",
+			"sha256_mismatch",
+			"checksum_mismatch",
+			"size_mismatch",
+			"invalid_source",
+			"invalid_request",
+			"output_exists",
+			"unsafe_output_path",
+			"symlink_rejected":
+			return false
+		}
+	}
+	return true
+}
+
 func cleanupFailedBundle(outPath string, resume bool, allowedParts map[string]bool, publishedFiles, createdDirs []string) {
 	if resume {
 		cleanupParts(outPath, "source.json.part")

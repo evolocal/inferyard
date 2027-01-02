@@ -50,6 +50,7 @@ type (
 	downloadRetrySpec struct {
 		retryOf, prevOutName, prevOutDir, displayName, dataDir, modelSource string
 		totalBytes                                                          *int64
+		switchedMirror                                                      bool
 	}
 	transferProgressLine struct {
 		Event           string   `json:"event"`
@@ -133,7 +134,6 @@ func ValidDownloadName(name string) bool {
 func isPrintableASCII(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return r < 33 || r >= 127 })
 }
-func retryTaskID(r *downloadRetrySpec) string { return cmp.Or(r, &downloadRetrySpec{}).retryOf }
 
 func validSource(s string) bool            { return provisioning.IsPinnedModelURL(s) }
 func validDirectorySource(s string) bool   { return provisioning.IsPinnedDirectoryURL(s) }
@@ -351,25 +351,6 @@ func (s *Service) downloadOutputLocked(root, explicit, base string) (string, str
 	}
 	return "", "", Err("output_name_exhausted")
 }
-func inspectResumeDirectory(dir string) (bool, int64) {
-	info, err := os.Lstat(dir)
-	if os.IsNotExist(err) {
-		return true, 0
-	}
-	entries, rErr := os.ReadDir(dir)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || rErr != nil {
-		return false, 0
-	}
-	var total int64
-	for _, e := range entries {
-		if st, err := os.Lstat(filepath.Join(dir, e.Name())); !strings.HasSuffix(e.Name(), ".part") || err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-			return false, 0
-		} else if !strings.HasSuffix(e.Name(), ".json.part") {
-			total += st.Size()
-		}
-	}
-	return true, total
-}
 func (s *Service) resolveOutputWithRetryLocked(root, kind string, u UserSettings, sourceURL, reqOutName, base string, retry *downloadRetrySpec) (string, string, bool, int64, *ApiError) {
 	if retry != nil && retry.prevOutDir != "" && ValidDownloadName(retry.prevOutName) {
 		if prev, err := Resolve(root, retry.prevOutDir); err == nil && !slices.ContainsFunc(s.downloads, func(o *downloadEntry) bool { return o.Task.OutDir == prev && o.Task.State == "downloading" }) {
@@ -424,7 +405,7 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		}
 		return s.startTransferDownload("engine", task.SourceUrl, "", "", "", task.DisplayName, "", false, 0, expectedSHA, replaced, retry, s.downloadEngine)
 	default:
-		return s.startTransferDownload("model", task.SourceUrl, task.RequestedSourceUrl, "", "", "", tokenEnv, allowUnsafe, 0, "", nil, retry, s.download)
+		return s.retryModelDownload(task, tokenEnv, allowUnsafe, retry)
 	}
 }
 func (s *Service) Downloads() []DownloadTask {
@@ -475,14 +456,13 @@ func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, 
 	if (reqOutName != "" && !ValidDownloadName(reqOutName)) || (kind == "engine" && !validEngineSource(sourceURL)) || (kind == "model" && ((!validSource(sourceURL) && !validDirectorySource(sourceURL)) || (tokenEnv != "" && !envName.MatchString(tokenEnv)))) {
 		return DownloadTask{}, Err("invalid_request")
 	}
-	if kind == "model" {
-		if err := s.checkLocalModelDiskSpace(sourceURL, knownBytes); err != nil {
-			return DownloadTask{}, err
-		}
-	}
 	u, root, apiErr := s.prepareDownloadEnv(kind)
 	if apiErr != nil {
 		return DownloadTask{}, apiErr
+	}
+	var freeDisk *int64
+	if kind == "model" {
+		freeDisk = s.localModelDiskFreeBytes()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -495,6 +475,9 @@ func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, 
 			return existing, nil
 		}
 	}
+	if s.cleanupSwitchedMirrorDirLocked(root, retry) && kind == "model" {
+		freeDisk = localDiskFreeForRoot(root, freeDisk)
+	}
 	outName, dir, resume, partBytes, failure := s.resolveOutputWithRetryLocked(root, kind, u, sourceURL, reqOutName, pickStr(preferredBase != "" && ValidDownloadName(preferredBase), preferredBase, SuggestDownloadSlug(kind, sourceURL)), retry)
 	if failure != nil {
 		return DownloadTask{}, failure
@@ -504,6 +487,11 @@ func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, 
 		displayName, totalBytes = cmp.Or(displayName, retry.displayName), cmp.Or(cloneValPtr(retry.totalBytes), totalBytes)
 	}
 	totalBytes = cmp.Or(totalBytes, pick(knownBytes > 0, ptr(knownBytes), (*int64)(nil)))
+	if kind == "model" {
+		if err := checkLocalModelDiskSpaceWithFree(freeDisk, sourceURL, int64Val(totalBytes), pick(resume, partBytes, int64(0))); err != nil {
+			return DownloadTask{}, err
+		}
+	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	d := &downloadEntry{Task: DownloadTask{Kind: kind, DisplayName: cmp.Or(strings.TrimSpace(displayName), ResolveDownloadDisplayName(kind, sourceURL)), TaskId: uuid(), State: "downloading", SourceUrl: sourceURL, RequestedSourceUrl: reqSource, OutName: outName, OutDir: dir, DownloadedBytes: partBytes, TotalBytes: totalBytes, StartedAt: now(), ProgressReason: pick(kind == "engine" && partBytes == 0, ptr("engine_transfer_progress_unavailable"), (*string)(nil))}, cancel: cancel, tokenEnv: tokenEnv, expectedSHA256: strings.TrimSpace(expectedSHA256), resume: resume, retryOf: retryOf, replacedEngine: replaced, allowUnsafeModel: allowUnsafe}
 	snap := s.registerDownloadLocked(d)

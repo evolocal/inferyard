@@ -436,7 +436,7 @@ func TestChatDrawersAndMessageActionsHeadless(t *testing.T) {
 			t, p float64
 		}{{"chat.params.preset.precise", 0.2, 0.85}, {"chat.params.preset.creative", 1.0, 0.95}, {"chat.params.preset.balanced", 0.7, 0.9}} {
 			hit(ui.RoleRadio, tr(p.key), true)
-			assertParams(p.t, p.p, 2048, true, "")
+			assertParams(p.t, p.p, 8192, true, "")
 			t1Must(t, p.t != 0.2 || (s.chat.tempInput == "0.2" && s.chat.topPInput == "0.85"), "preset inputs: %q %q", s.chat.tempInput, s.chat.topPInput)
 		}
 		for _, step := range [9]struct {
@@ -444,8 +444,8 @@ func TestChatDrawersAndMessageActionsHeadless(t *testing.T) {
 			t, p     float64
 			max      int
 		}{
-			{"chat.params.temperature", "1.35", 1.35, 0.9, 2048}, {"chat.params.temperature", "2.5", 1.35, 0.9, 2048}, {"chat.params.temperature", "not-a-num", 1.35, 0.9, 2048},
-			{"chat.params.top_p", "0.75", 1.35, 0.75, 2048}, {"chat.params.top_p", "1.4", 1.35, 0.75, 2048}, {"chat.params.top_p", "0", 1.35, 0.75, 2048},
+			{"chat.params.temperature", "1.35", 1.35, 0.9, 8192}, {"chat.params.temperature", "2.5", 1.35, 0.9, 8192}, {"chat.params.temperature", "not-a-num", 1.35, 0.9, 8192},
+			{"chat.params.top_p", "0.75", 1.35, 0.75, 8192}, {"chat.params.top_p", "1.4", 1.35, 0.75, 8192}, {"chat.params.top_p", "0", 1.35, 0.75, 8192},
 			{"chat.params.max_tokens", "4096", 1.35, 0.75, 4096}, {"chat.params.max_tokens", "32", 1.35, 0.75, 4096}, {"chat.params.max_tokens", "70000", 1.35, 0.75, 4096},
 		} {
 			replaceTextBoxInput(t, tt, tr(step.key), step.val, true)
