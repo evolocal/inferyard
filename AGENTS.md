@@ -25,6 +25,7 @@
 ## 专项流程指针
 
 - 架构与测试完整性门禁：`.agents/skills/pluvy/SKILL.md`
+- 代码全局简化与熵减调研：`.agents/skills/deslopify/SKILL.md`
 - 跨平台真机多端联调与 E2E：`.agents/skills/multi-platform-e2e/SKILL.md`
 - 跨平台多端批量测评：`.agents/skills/multi-node-benchmark/SKILL.md`
 - 模型收录与证据入库：`.agents/skills/model-curation/SKILL.md`
