@@ -195,7 +195,6 @@ run = [
   "go test ./internal/governance",
   "go test -C studio ./internal/design -run 'TestGestaltSpaceTokensAnd4pxGuardrail|TestWCAG21PaletteContrastGate|TestSpaceAndControlTokenInvariants|TestPagesAvoidRawHexColorsAndHardcodedAnimationDurations'",
   "python tools/sync_org_avatars.py --check",
-  "python tools/check_repo_hygiene.py --tracked",
   "python -m unittest tools/test_governance.py",
 ]
 

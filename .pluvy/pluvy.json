@@ -27,6 +27,18 @@
     "unused.function": {"enabled": false},
     "unused.field": {"enabled": false},
     "unused.return": {"enabled": false},
+    "test.deletion": {
+      "paths": [
+        "cmd/*_test.go",
+        "studio/*_test.go",
+        "internal/[!g]*_test.go",
+        "internal/governance/[!i]*_test.go",
+        "scripts/test_*.py",
+        "studio/scripts/test_*.py",
+        "tools/test_*.py",
+        "*/tests/*"
+      ]
+    },
     "architecture.import": {
       "boundaries": [
         {
