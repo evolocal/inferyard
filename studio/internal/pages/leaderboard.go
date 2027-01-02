@@ -14,6 +14,7 @@ import (
 
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/catalog"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
@@ -32,14 +33,15 @@ const (
 type (
 	leaderboardArtifactMeta struct{ Title, Quantization, Publisher, ArtifactPublisher, BaseModel, SourceURL string }
 	leaderboardRow          struct {
-		Key, ArtifactID, ModelTitle, Quantization, Publisher, ArtifactPublisher, BaseModel, SourceURL, HardwareKey, HardwareLabel, Engine, Backend, Suite, BundleVersion, ReasoningMode, SpeedMetric, SpeedRange, Date, Submitter string
-		PassRate, SpeedTPS, LatencyP50Ms                                                                                                                                                                                          *float64
-		Passed, Total                                                                                                                                                                                                             *int
-		PeakMemBytes, PeakGPUMemBytes, ContextSize                                                                                                                                                                                *int64
-		CategoryScores                                                                                                                                                                                                            map[string]catalog.CategoryScore
-		MedianCategoryPassRates                                                                                                                                                                                                   map[string]float64
-		LaunchConfig                                                                                                                                                                                                              *community.LaunchConfig
-		SampleCount, ContributorCount                                                                                                                                                                                             int
+		Key, ArtifactID, ModelTitle, Quantization, Publisher, ArtifactPublisher, BaseModel, SourceURL, HardwareKey, HardwareLabel, Engine, Backend, Suite, BundleVersion, ReasoningMode, SpeedMetric, SpeedRange, Date, Submitter, AgentID string
+		PassRate, SpeedTPS, LatencyP50Ms                                                                                                                                                                                                   *float64
+		Passed, Total                                                                                                                                                                                                                      *int
+		PeakMemBytes, PeakGPUMemBytes, ContextSize                                                                                                                                                                                         *int64
+		CategoryScores                                                                                                                                                                                                                     map[string]catalog.CategoryScore
+		MedianCategoryPassRates                                                                                                                                                                                                            map[string]float64
+		LaunchConfig                                                                                                                                                                                                                       *community.LaunchConfig
+		AgentMetrics                                                                                                                                                                                                                       *agentbench.CommunityAgentMetrics
+		SampleCount, ContributorCount, ContextTier                                                                                                                                                                                         int
 	}
 	leaderboardGroup struct {
 		Key, Label string
@@ -48,7 +50,7 @@ type (
 	}
 	leaderboardFilters struct {
 		Query, Hardware, Reasoning, Engine, Quant, Suite, GroupBy, SortKey string
-		SortAsc                                                            bool
+		SortAsc, IncludeSmoke                                              bool
 	}
 	hardwareIndex          struct{ aliasToCanonical, labels map[string]string }
 	leaderboardTableLayout struct {
@@ -148,7 +150,7 @@ func defaultLeaderboardFilters() leaderboardFilters {
 	return leaderboardFilters{Reasoning: leaderboardReasonAll, GroupBy: leaderboardGroupAuto, SortKey: leaderboardSortPassRate}
 }
 func (f leaderboardFilters) hasActiveFilters() bool {
-	return lbTrim(f.Query) != "" || f.Hardware != "" || f.Engine != "" || f.Quant != "" || f.Suite != "" || (f.Reasoning != "" && f.Reasoning != leaderboardReasonAll)
+	return lbTrim(f.Query) != "" || f.Hardware != "" || f.Engine != "" || f.Quant != "" || f.Suite != "" || f.IncludeSmoke || (f.Reasoning != "" && f.Reasoning != leaderboardReasonAll)
 }
 func resolveHardwareLabel(r, h string) string { return cmp.Or(lbTrim(r), formatHardwareFallback(h)) }
 func resolveModelMeta(idx map[string]leaderboardArtifactMeta, id, ft, fq, fp string) (string, string, string) {
@@ -256,19 +258,11 @@ func (h hardwareIndex) label(k string) string { return cmp.Or(h.labels[k], forma
 func submissionToLeaderboardRow(sub community.PublicSubmission, m map[string]leaderboardArtifactMeta, hw hardwareIndex, hideSub bool) leaderboardRow {
 	mm := resolveLeaderboardModelMeta(m, sub.ArtifactID, sub.ModelTitle, sub.ModelQuantization, sub.ModelPublisher)
 	hk := hw.resolve(cmp.Or(lbTrim(sub.HardwareLabel), sub.HardwareClass))
-	return leaderboardRow{Key: lbFmt("sub:%d", sub.ID), ArtifactID: sub.ArtifactID, ModelTitle: mm.Title, Quantization: mm.Quantization, Publisher: mm.Publisher, ArtifactPublisher: mm.ArtifactPublisher, BaseModel: mm.BaseModel, SourceURL: mm.SourceURL, HardwareKey: hk, HardwareLabel: cmp.Or(lbTrim(sub.HardwareLabel), hw.label(hk)), Engine: sub.Engine, Backend: sub.Backend, Suite: sub.Suite, BundleVersion: sub.BundleVersion, ReasoningMode: pick(strings.EqualFold(sub.ReasoningMode, "on"), leaderboardReasonOn, leaderboardReasonOff), PassRate: sub.PassRate, Passed: sub.Passed, Total: sub.Total, CategoryScores: sub.CategoryScores, LaunchConfig: sub.LaunchConfig, SpeedTPS: sub.SpeedTPS, SpeedMetric: sub.SpeedMetric, PeakMemBytes: sub.PeakMemBytes, PeakGPUMemBytes: sub.PeakGPUMemBytes, LatencyP50Ms: sub.LatencyP50Ms, ContextSize: sub.ContextSize, Date: cmp.Or(lbTrim(sub.VerifiedAt), lbTrim(sub.CreatedAt)), Submitter: pick(hideSub, "", lbTrim(sub.SubmitterLogin))}
+	return leaderboardRow{Key: lbFmt("sub:%d", sub.ID), ArtifactID: sub.ArtifactID, ModelTitle: mm.Title, Quantization: mm.Quantization, Publisher: mm.Publisher, ArtifactPublisher: mm.ArtifactPublisher, BaseModel: mm.BaseModel, SourceURL: mm.SourceURL, HardwareKey: hk, HardwareLabel: cmp.Or(lbTrim(sub.HardwareLabel), hw.label(hk)), Engine: sub.Engine, Backend: sub.Backend, Suite: sub.Suite, BundleVersion: sub.BundleVersion, ReasoningMode: pick(strings.EqualFold(sub.ReasoningMode, "on"), leaderboardReasonOn, leaderboardReasonOff), PassRate: sub.PassRate, Passed: sub.Passed, Total: sub.Total, CategoryScores: sub.CategoryScores, LaunchConfig: sub.LaunchConfig, AgentID: lbTrim(lbPtr(sub.AgentID)), AgentMetrics: sub.AgentMetrics, SpeedTPS: sub.SpeedTPS, SpeedMetric: sub.SpeedMetric, PeakMemBytes: sub.PeakMemBytes, PeakGPUMemBytes: sub.PeakGPUMemBytes, LatencyP50Ms: sub.LatencyP50Ms, ContextSize: sub.ContextSize, Date: cmp.Or(lbTrim(sub.VerifiedAt), lbTrim(sub.CreatedAt)), Submitter: pick(hideSub, "", lbTrim(sub.SubmitterLogin))}
 }
 func matchesHandleOrFields(login, q string, fields ...string) bool {
 	s := lbLow(login)
 	return (s != "" && (strings.Contains(s, q) || strings.Contains("@"+s, q))) || lbAny(fields, func(f string) bool { return strings.Contains(strings.ToLower(f), q) })
-}
-func filterLeaderboardRows(rows []leaderboardRow, f leaderboardFilters) []leaderboardRow {
-	q := lbLow(f.Query)
-	return retainSlice(rows, func(r leaderboardRow) bool {
-		return (f.Reasoning == "" || f.Reasoning == leaderboardReasonAll || r.ReasoningMode == f.Reasoning) && (f.Hardware == "" || r.HardwareKey == f.Hardware) &&
-			(f.Engine == "" || r.Engine == f.Engine) && (f.Quant == "" || r.Quantization == f.Quant) && (f.Suite == "" || r.Suite == f.Suite) &&
-			(q == "" || matchesHandleOrFields(r.Submitter, q, r.ModelTitle, r.ArtifactID, r.Quantization, r.Publisher, r.ArtifactPublisher, r.BaseModel, r.HardwareLabel, r.HardwareKey, r.Engine, r.Backend, r.Suite))
-	})
 }
 func lbMemB(r leaderboardRow) int64 {
 	return cmp.Or(max(int64(0), lbPtr(r.PeakGPUMemBytes)), max(int64(0), lbPtr(r.PeakMemBytes)))
@@ -582,6 +576,7 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 					lbMuted1("· " + formatShortISODate(row.Date)).Style(lbTnum)
 				}
 			})
+			s.renderLeaderboardTrackBadges(row)
 			emitIf(!osOpsCols && osOps.Any, func() { renderOSOpsInlineStrip(osOps, false) })
 			cmdText := formatLaunchConfigCommand(row.LaunchConfig, row.Engine, row.ContextSize)
 			chips := launchConfigSummaryChips(row.LaunchConfig, row.ContextSize)

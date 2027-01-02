@@ -396,5 +396,15 @@
   "dashboard.memory_rescue.stop_services": "Stop Running Services (Free {gb} GB)",
   "dashboard.memory_rescue.switch_lighter": "Use Smaller Model",
   "dashboard.memory_rescue.switch_lighter_tip": "Switch to runnable model: {model}",
-  "dashboard.memory_rescue.force_override": "Force override memory limit to continue (leaderboard will mark override)"
+  "dashboard.memory_rescue.force_override": "Force override memory limit to continue (leaderboard will mark override)",
+  "dashboard.vision_preflight.title": "Multimodal requirement for zh-vision",
+  "dashboard.vision_preflight.missing_mmproj": "Selected model is missing its required mmproj vision projector companion file.",
+  "dashboard.vision_preflight.text_only": "{model} is text-only and cannot process image inputs required by zh-vision.",
+  "dashboard.vision_preflight.mlx_vlm_required": "Running zh-vision on mlx-lm requires mlx-vlm (>= {version}) in the engine environment.",
+  "dashboard.vision_preflight.splash_language_only": "Splash is configured with --language-only, which disables vision encoding for zh-vision.",
+  "dashboard.vision_preflight.action.uncheck": "Uncheck zh-vision",
+  "dashboard.vision_preflight.action.repair_mlx_vlm": "Repair mlx-vlm",
+  "dashboard.vision_preflight.action.remove_language_only": "Remove --language-only",
+  "dashboard.vision_preflight.action.browse_models": "Browse Models",
+  "dashboard.vision_preflight.action.open_services": "Open Services"
 }

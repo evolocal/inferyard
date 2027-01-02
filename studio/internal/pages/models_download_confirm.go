@@ -37,6 +37,7 @@ type modelDownloadIntent struct {
 	OriginEngine                                                                                        string
 	Node                                                                                                core.NodeSnapshot
 	Title, ModelID, Format, Architecture, QuantFormat, PackFamily, PreferredEngine, SourceURL, TokenEnv string
+	EstimatedBytes                                                                                      int64
 	PolystrataReq                                                                                       core.PolystrataModelRequest
 	RemoteReq                                                                                           core.NodeDownloadStartRequest
 	CatalogFit                                                                                          *inferyard.ModelCatalogFit
@@ -94,7 +95,7 @@ func catalogDownloadIntent(node *core.NodeSnapshot, entry core.CatalogEntry, vm 
 		mdlWhen(remote, func() { req = remoteCatalogModelRequest(entry, srcPref) })
 		model, pref = core.ModelAsset{Format: f, Architecture: strings.ToLower(strings.TrimSpace(entry.Architecture)), QuantFormat: catalogEntryQuantFormat(entry, f), PackFamily: pf}, cmp.Or(strings.TrimSpace(entry.Family), pf)
 	}
-	in := modelDownloadIntent{Remote: remote, IsPolystrataPack: !remote && isPoly, Node: rn, Title: cmp.Or(pick(remote, req.Title, ""), modelCatalogTitle(entry)), ModelID: entry.ID, Format: model.Format, Architecture: model.Architecture, QuantFormat: model.QuantFormat, PackFamily: model.PackFamily, PreferredEngine: pref, SourceURL: pick(remote, req.SourceURL, activeURL), RemoteReq: req}
+	in := modelDownloadIntent{Remote: remote, IsPolystrataPack: !remote && isPoly, Node: rn, Title: cmp.Or(pick(remote, req.Title, ""), modelCatalogTitle(entry)), ModelID: entry.ID, Format: model.Format, Architecture: model.Architecture, QuantFormat: model.QuantFormat, PackFamily: model.PackFamily, PreferredEngine: pref, SourceURL: pick(remote, req.SourceURL, activeURL), EstimatedBytes: estimateCatalogEntryDownloadBytes(entry), RemoteReq: req}
 	if in.IsPolystrataPack {
 		in.PolystrataReq = core.PolystrataModelRequest{CatalogID: entry.ID, Title: modelCatalogTitle(entry), Family: entry.PolystrataFamily, Model: entry.PolystrataModel, Context: int(entry.RecommendedContext), ModelSource: srcPref, TotalBytes: entry.Bytes}
 	}
@@ -127,7 +128,8 @@ func customModelDownloadIntent(node *core.NodeSnapshot, rawURL, fmtH, titleH, to
 	}
 	iFmt, iTitle := inferCustomModelFormatAndTitle(src, strings.TrimSpace(titleH), res)
 	f, t := cmp.Or(strings.TrimSpace(fmtH), iFmt, "directory"), cmp.Or(strings.TrimSpace(titleH), iTitle, pick(remote, remoteModelURLTitle(src), ""))
-	return modelDownloadIntent{Remote: remote, Node: rn, Title: t, Format: f, QuantFormat: inferDirectoryQuantFormat(f, "", "", src+" "+t), SourceURL: src, TokenEnv: tok, IsCustom: true, RemoteReq: req, OnRemoteStarted: on}
+	estBytes := pick(res != nil && res.Bytes != nil && *res.Bytes > 0, func() int64 { return *res.Bytes }, func() int64 { return req.TotalBytes })()
+	return modelDownloadIntent{Remote: remote, Node: rn, Title: t, Format: f, QuantFormat: inferDirectoryQuantFormat(f, "", "", src+" "+t), SourceURL: src, TokenEnv: tok, EstimatedBytes: estBytes, IsCustom: true, RemoteReq: req, OnRemoteStarted: on}
 }
 
 func (s *viewState) requestModelDownload(intent modelDownloadIntent) {
@@ -305,6 +307,9 @@ func (s *viewState) executeModelDownloadPlan(intent modelDownloadIntent, plan mo
 			return pick(err != nil, "", l10n.TR(toastKey)), err
 		}
 		if includeEngine {
+			if err := s.checkCombinedLocalDownloadDiskSpace(intent, plan); err != nil {
+				return "", err
+			}
 			var engTask core.DownloadTask
 			var err *core.ApiError
 			switch {

@@ -131,7 +131,7 @@ func TestOverviewAndDashboardFeedbackHeadless(t *testing.T) {
 		t1Must(t, !s.overviewHwExpanded, "hw re-collapsed")
 		s.downloads = []core.DownloadTask{{TaskId: "dl-1", Kind: "model", DisplayName: model, OutName: model, State: "downloading", Stage: "downloading", DownloadedBytes: 512 << 20, TotalBytes: ptr(int64(1 << 30)), BytesPerSecond: ptr(float64(10 << 20))}}
 		settleFrames(tt)
-		requireNoTexts(t, tt, tr("downloads.section.tasks"), tr("common.action.cancel_download"))
+		requireTexts(t, tt, tr("downloads.section.tasks"), model, tr("common.action.cancel_download"))
 		s.selected = "models"
 		settleFrames(tt)
 		requireTexts(t, tt, tr("downloads.section.tasks"), model, tr("common.action.cancel_download"))

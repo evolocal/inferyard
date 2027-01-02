@@ -852,11 +852,7 @@ func collectDownloadErrorLines(e *core.ApiError, headline string, bCodes, bLines
 	seen, out := map[string]bool{}, []string{}
 	add := func(l string) { callIf(l != "" && !seen[l], func() { seen[l] = true; out = append(out, l) }) }
 	add(headline)
-	if e != nil && (e.Code == "model_context_unsupported" || slices.Contains(e.Limitations, "model_context_unsupported")) {
-		req, okR := detailInt64(e.Details, "requested_context_size")
-		maxC, okM := detailInt64(e.Details, "max_context_size")
-		add(pick(okR && okM && req > 0 && maxC > 0, dlTRf("err.model_context_unsupported_detail", "requested", strconv.FormatInt(req, 10), "max", strconv.FormatInt(maxC, 10)), ""))
-	}
+	appendStructuredErrorExtraLines(e, add)
 	dlEach(e.Limitations, func(raw string) {
 		v := trim(raw)
 		line, ok := downloadErrorCauseCopy(v, direct)

@@ -144,6 +144,7 @@ func (w *viewState) renderBenchmarkCostSummaryBar(checked []string, createDisabl
 		styleIf(len(checked) > 0, border1(t.Color.Accent.Alpha(0.32))),
 	), design.MaterialCard).Children(func() {
 		w.renderBenchmarkMemoryRescueBar(checked, assess, ctxSz)
+		w.renderBenchmarkVisionPreflightBar(checked)
 		hWrapCenter(t.Space.Rel.Group, func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				hCenter(t.Space.Rel.Tight, func() {

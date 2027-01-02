@@ -89,6 +89,26 @@ func sanitizeLaunchStartupArgs(raw []string) []string {
 			}
 			continue
 		}
+		if mmprojPathFlags[lowKey] {
+			if hasEq {
+				if looksLikeLocalPath(val) {
+					filtered = append(filtered, key+"=<mmproj>")
+				} else if val != "" && !isLaunchCredentialToken(val) {
+					filtered = append(filtered, tok)
+				}
+				continue
+			}
+			if i+1 < len(raw) {
+				next := strings.TrimSpace(raw[i+1])
+				i++
+				if looksLikeLocalPath(next) && len(filtered)+2 <= MaxLaunchStartupArgs {
+					filtered = append(filtered, tok, "<mmproj>")
+				} else if next != "" && !isLaunchCredentialToken(next) && len(next) <= MaxLaunchTokenLen && !hasControlRunes(next) && len(filtered)+2 <= MaxLaunchStartupArgs {
+					filtered = append(filtered, tok, next)
+				}
+			}
+			continue
+		}
 		if dropLocalPathFlags[lowKey] || portOrHostFlags[lowKey] || ctxFlags[lowKey] || modelPathFlags[lowKey] || configPathFlags[lowKey] {
 			if !hasEq && i+1 < len(raw) {
 				i++

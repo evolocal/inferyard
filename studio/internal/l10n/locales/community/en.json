@@ -153,5 +153,13 @@
   "community.leaderboard.local_hw_filter": "Filter to my hardware",
   "community.leaderboard.local_hw_filter_active": "Showing my hardware",
   "community.leaderboard.local_hw_label": "This machine reference: {hardware}",
-  "community.leaderboard.local_hw_unknown": "This machine reference: Hardware not scanned yet (refresh in Overview)"
+  "community.leaderboard.local_hw_unknown": "This machine reference: Hardware not scanned yet (refresh in Overview)",
+  "community.leaderboard.filter.include_smoke": "Include zh-smoke",
+  "community.leaderboard.badge.agent": "Agent",
+  "community.leaderboard.badge.vision": "Vision",
+  "community.leaderboard.agent.calls_valid": "{calls} calls · {rate}% valid",
+  "community.leaderboard.agent.calls": "{calls} tool calls",
+  "community.leaderboard.launch.unapplied_params": "This engine does not apply recipe parameters: {keys}.",
+  "community.benchmark.deeplink.missing_model": "{model} not installed. Filtered catalog and saved benchmark target.",
+  "community.benchmark.deeplink.applied": "Loaded benchmark setup for {model}."
 }

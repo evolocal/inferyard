@@ -39,10 +39,28 @@ Environment variables:
   INFERYARD_REPO                  Same as -Repo
   INFERYARD_DOWNLOAD_BASE         Same as -DownloadBase
   INFERYARD_STUDIO_CLI            Same as -StudioCli
+  INFERYARD_LINK_STUDIO           Set to 1 or true for -LinkStudio (works with irm | iex)
+  INFERYARD_FORCE_STANDALONE      Set to 1 or true for -ForceStandalone (works with irm | iex)
   INFERYARD_IGNORE_SYSTEM_STUDIO  Set to 1 to skip default Windows Studio path detection
   HTTPS_PROXY                     Optional HTTPS proxy URL
 '@
   return
+}
+
+function Test-TruthyEnv {
+  param([string]$Value)
+  if ([string]::IsNullOrWhiteSpace($Value)) {
+    return $false
+  }
+  $Norm = $Value.Trim().ToLowerInvariant()
+  return ($Norm -eq '1' -or $Norm -eq 'true')
+}
+
+if (-not $LinkStudio -and (Test-TruthyEnv -Value $env:INFERYARD_LINK_STUDIO)) {
+  $LinkStudio = $true
+}
+if (-not $ForceStandalone -and (Test-TruthyEnv -Value $env:INFERYARD_FORCE_STANDALONE)) {
+  $ForceStandalone = $true
 }
 
 if ($LinkStudio -and $ForceStandalone) {
@@ -233,8 +251,12 @@ InferYard Studio already includes the inferyard CLI at:
 Refusing to install a duplicate standalone binary to avoid PATH conflicts.
 Choose one of:
   1. Enable CLI integration in InferYard Studio (Settings -> Desktop & Background -> Command-Line Tool)
-  2. Re-run with -LinkStudio to put Studio's CLI bin directory on your user PATH
-  3. Re-run with -ForceStandalone to install a separate standalone binary
+  2. Link Studio's CLI bin directory onto your user PATH (-LinkStudio):
+     & ([scriptblock]::Create((irm https://updates.evolocal.ai/install.ps1))) -LinkStudio
+     or: `$env:INFERYARD_LINK_STUDIO='1'; irm https://updates.evolocal.ai/install.ps1 | iex
+  3. Install a separate standalone binary (-ForceStandalone):
+     & ([scriptblock]::Create((irm https://updates.evolocal.ai/install.ps1))) -ForceStandalone
+     or: `$env:INFERYARD_FORCE_STANDALONE='1'; irm https://updates.evolocal.ai/install.ps1 | iex
 "@
   }
 }
@@ -470,6 +492,36 @@ try {
   Write-Output "Installed inferyard v$Ver to $TargetBin"
 
   $NormalizedInstallDir = $ResolvedInstallDir.TrimEnd('\')
+  $UserPathRaw = [System.Environment]::GetEnvironmentVariable('Path', 'User')
+  $UserEntries = if ($UserPathRaw) {
+    @($UserPathRaw -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim().TrimEnd('\') })
+  } else {
+    @()
+  }
+  $AlreadyInUserPath = $false
+  foreach ($Entry in $UserEntries) {
+    if ([string]::Equals($Entry, $NormalizedInstallDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+      $AlreadyInUserPath = $true
+      break
+    }
+  }
+
+  if ($AlreadyInUserPath) {
+    Write-Output "Install directory is already in user PATH: $NormalizedInstallDir"
+  } elseif ($env:INFERYARD_SKIP_USER_PATH_MUTATION -eq '1') {
+    Write-Output "Add $NormalizedInstallDir to your user PATH:"
+    Write-Output "  [Environment]::SetEnvironmentVariable('Path', `"$NormalizedInstallDir;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
+  } else {
+    try {
+      $UpdatedUserPath = if ([string]::IsNullOrWhiteSpace($UserPathRaw)) { $NormalizedInstallDir } else { "$NormalizedInstallDir;$UserPathRaw" }
+      [System.Environment]::SetEnvironmentVariable('Path', $UpdatedUserPath, 'User')
+      Write-Output "Added $NormalizedInstallDir to user PATH (open a new terminal to run inferyard directly)"
+    } catch {
+      Write-Output "Unable to update user PATH automatically ($($_.Exception.Message)). Run:"
+      Write-Output "  [Environment]::SetEnvironmentVariable('Path', `"$NormalizedInstallDir;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
+    }
+  }
+
   $PathEntries = if ($env:PATH) {
     @($env:PATH -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') })
   } else {
@@ -477,7 +529,7 @@ try {
   }
   if ($PathEntries -notcontains $NormalizedInstallDir) {
     Write-Output ''
-    Write-Output "Add $NormalizedInstallDir to your PATH to run inferyard directly:"
+    Write-Output "For the current PowerShell session, run:"
     Write-Output "  `$env:PATH = `"$NormalizedInstallDir;`$env:PATH`""
   }
 } finally {

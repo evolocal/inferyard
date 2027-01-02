@@ -116,7 +116,7 @@ func (v *viewState) renderChatEmptyReady(target *chatTarget) {
 							primaryButton(startLbl).OnClick(v.withNotify(func() { v.navigateTo("services", ""); v.openServiceParamsDrawerForNew() }))
 							outlineButton(tr("chat.empty.action_browse")).OnClick(v.withNotify(func() { v.markModelsTabManual(modelsTabRecommended); v.navigateTo("models", "") }))
 						} else {
-							primaryButton(tr("chat.empty.action_browse")).OnClick(v.withNotify(func() { v.navigateTo("overview", "") }))
+							primaryButton(tr("chat.empty.action_browse")).OnClick(v.withNotify(func() { v.markModelsTabManual(modelsTabRecommended); v.navigateTo("models", "") }))
 							outlineButton(tr("models.catalog.browse_all")).OnClick(v.withNotify(func() { v.browseModels("all", "") }))
 						}
 					})

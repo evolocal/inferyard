@@ -441,12 +441,7 @@ func (s *viewState) renderClientPrimaryCTA(cs core.ClientStatus, gw core.Gateway
 			leadingIconButton(design.ButtonPrimary, remixicon.ExternalLink, tr("services.magpie.action.open_plugin")).
 				Key("clients-detail-primary").OnClick(func() { s.launchClientFromUI(cs) })
 		case magpieNoModel:
-			canOpen, _ := s.activeLauncherStatus()
-			leadingIconButton(design.ButtonPrimary, remixicon.Plus, tr("common.action.start_model")).
-				Key("clients-detail-primary").Disabled(!canOpen || s.busy).OnClick(s.act(func() {
-				s.clients.detailOpen, s.serviceUsage.open = false, false
-				s.openServiceParamsDrawerForNew()
-			}))
+			s.renderClientNoModelCTA()
 		case magpieReady, magpiePluginReady, magpieNotRunning, magpieDisabled, magpiePluginStale:
 			if cs.CanLaunch || len(mst.LaunchCommand) > 0 || len(cs.PrimaryAction.LaunchCommand) > 0 {
 				clientActionBtn(design.ButtonPrimary, magpieBrandIcon, tr("services.magpie.action.open"), tr("services.magpie.action.open"), launching).
@@ -460,12 +455,7 @@ func (s *viewState) renderClientPrimaryCTA(cs core.ClientStatus, gw core.Gateway
 		return
 	}
 	if len(routes) == 0 {
-		canOpen, _ := s.activeLauncherStatus()
-		leadingIconButton(design.ButtonPrimary, remixicon.Plus, tr("common.action.start_model")).
-			Key("clients-detail-primary").Disabled(!canOpen || s.busy).OnClick(s.act(func() {
-			s.clients.detailOpen, s.serviceUsage.open = false, false
-			s.openServiceParamsDrawerForNew()
-		}))
+		s.renderClientNoModelCTA()
 		return
 	}
 	if cs.CanLaunch {
@@ -487,4 +477,19 @@ func (s *viewState) renderClientPrimaryCTA(cs core.ClientStatus, gw core.Gateway
 		leadingIconButton(design.ButtonPrimary, remixicon.Copy, lbl).
 			Key("clients-detail-primary").OnClick(s.svcCp(snip, toastKey))
 	}
+}
+
+func (s *viewState) renderClientNoModelCTA() {
+	canOpen, tipKey := s.activeLauncherStatus()
+	closeAndGo := func(fn func()) func() {
+		return s.act(func() { s.clients.detailOpen, s.serviceUsage.open = false, false; fn() })
+	}
+	if len(s.activeRegistry().Models) == 0 {
+		leadingIconButton(design.ButtonPrimary, remixicon.Layers, tr("chat.empty.action_browse")).Key("clients-detail-primary").Disabled(s.busy).OnClick(closeAndGo(func() { s.markModelsTabManual(modelsTabRecommended); s.navigateTo("models", "") }))
+		return
+	}
+	tip := pick(tipKey != "", tr(tipKey), pick(s.remoteView() && !s.activeNodeOnline(), tr("nodes.lib.offline_strip"), ""))
+	design.WithDisabledTooltip(pick(!canOpen, tip, ""), func() ui.Element {
+		return leadingIconButton(design.ButtonPrimary, remixicon.Plus, tr("common.action.start_model")).Key("clients-detail-primary").Disabled(!canOpen || s.busy).OnClick(closeAndGo(s.openServiceParamsDrawerForNew))
+	})
 }

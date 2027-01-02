@@ -54,6 +54,26 @@ func (s *Service) localModelDiskFreeBytes() *int64 {
 	return s.Registry().DiskFreeBytes
 }
 
+func (s *Service) LocalModelDiskFreeBytes() *int64 {
+	return s.localModelDiskFreeBytes()
+}
+
+func CheckCombinedDiskSpaceWithFree(free *int64, modelBytes, engineBytes int64) *ApiError {
+	totalBytes := max(int64(0), modelBytes) + max(int64(0), engineBytes)
+	if totalBytes <= 0 || free == nil || *free < 0 {
+		return nil
+	}
+	if *free < catalog.DefaultMinDiskBytes(totalBytes) {
+		err := insufficientDiskSpaceError(totalBytes, *free)
+		if engineBytes > 0 {
+			err.Details["engine_bytes"] = engineBytes
+			err.Details["model_bytes"] = max(int64(0), modelBytes)
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *Service) checkLocalModelDiskSpace(sourceURL string, knownBytes int64) *ApiError {
 	return checkLocalModelDiskSpaceWithFree(s.localModelDiskFreeBytes(), sourceURL, knownBytes, 0)
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/clientconnect"
+	"inferyard/internal/community"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -151,6 +152,7 @@ type benchmarksViewState struct {
 	detailMu                                                                                                          sync.Mutex
 	cancelRun, cancelRound                                                                                            func(string) (core.RunTask, *core.ApiError)
 	runTasks                                                                                                          func() []core.RunTask
+	pendingBenchmarkRecipe                                                                                            *community.DeepLinkBenchmarkTarget
 }
 type sweepsViewState struct {
 	sweep                                 *sweepLauncher

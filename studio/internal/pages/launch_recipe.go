@@ -326,6 +326,7 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 	engineName := cmp.Or(engAsset.Name, target.Engine)
 	family := cmp.Or(engAsset.Family, s.serviceParamsEngineFamily(engineName))
 	preset, req := s.buildLaunchRecipePresetAndRequest(modelAsset, engineName, family, target)
+	s.noticeUnappliedLaunchParams(target, preset.StrataTuning != nil)
 
 	s.navigateTo("services", "")
 	if directStart && engFound && !s.busy {
@@ -388,7 +389,7 @@ func (s *viewState) buildLaunchRecipePresetAndRequest(modelAsset core.ModelAsset
 
 func (s *viewState) consumePendingDeepLinkRecipeIfReady() bool {
 	if s.community.pendingLaunchRecipe == nil {
-		return false
+		return s.consumePendingBenchmarkDeepLinkIfReady()
 	}
 	target := *s.community.pendingLaunchRecipe
 	if _, found := s.resolveInstalledModelForRecipe(target.ArtifactID, target.Title); !found {
@@ -433,6 +434,10 @@ func (s *viewState) launchFromLeaderboardRow(row leaderboardRow) {
 
 func (s *viewState) handleLaunchDeepLink(rawURL string) {
 	if strings.TrimSpace(rawURL) == "" {
+		return
+	}
+	if isBenchmarkDeepLinkURL(rawURL) {
+		s.handleBenchmarkDeepLink(rawURL)
 		return
 	}
 	target, err := community.ParseLaunchDeepLink(rawURL)

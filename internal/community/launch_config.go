@@ -91,8 +91,11 @@ var (
 	configPathFlags = map[string]bool{
 		"--config": true,
 	}
+	mmprojPathFlags = map[string]bool{
+		"--mmproj": true,
+	}
 	dropLocalPathFlags = map[string]bool{
-		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--mmproj": true, "--lora": true,
+		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--lora": true,
 		"--cache-dir": true, "--chat-template": true, "--chat-template-file": true,
 		"--serve-record": true, "-md": true, "--model-draft": true, "--draft-model": true, "--ple": true, "--ple-gguf": true,
 	}
@@ -122,7 +125,7 @@ func hasControlRunes(s string) bool {
 
 func looksLikeLocalPath(s string) bool {
 	trimmed := strings.TrimSpace(s)
-	if trimmed == "" || trimmed == "<model>" || trimmed == "<config>" {
+	if trimmed == "" || trimmed == "<model>" || trimmed == "<config>" || trimmed == "<mmproj>" {
 		return false
 	}
 	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, "../") || strings.HasPrefix(trimmed, `\\`) {
@@ -189,10 +192,12 @@ func SanitizeLaunchCommand(argv []string) []string {
 			}
 			continue
 		}
-		if configPathFlags[lowKey] || modelPathFlags[lowKey] {
+		if configPathFlags[lowKey] || modelPathFlags[lowKey] || mmprojPathFlags[lowKey] {
 			placeholder := "<model>"
 			if configPathFlags[lowKey] {
 				placeholder = "<config>"
+			} else if mmprojPathFlags[lowKey] {
+				placeholder = "<mmproj>"
 			}
 			if hasEq {
 				if looksLikeLocalPath(val) {
@@ -369,6 +374,22 @@ func BuildLaunchConfigFromRunEngineWithTuning(engineName string, command, startu
 				next := strings.TrimSpace(source[i+1])
 				i++
 				if next != "" && !looksLikeLocalPath(next) {
+					extra = append(extra, tok, next)
+				}
+			}
+		case mmprojPathFlags[lowKey]:
+			if hasEq {
+				if looksLikeLocalPath(val) {
+					extra = append(extra, key+"=<mmproj>")
+				} else if val != "" && !isLaunchCredentialToken(val) {
+					extra = append(extra, tok)
+				}
+			} else if i+1 < len(source) {
+				next := strings.TrimSpace(source[i+1])
+				i++
+				if looksLikeLocalPath(next) {
+					extra = append(extra, tok, "<mmproj>")
+				} else if next != "" && !isLaunchCredentialToken(next) {
 					extra = append(extra, tok, next)
 				}
 			}

@@ -378,7 +378,7 @@ var knownErrorKeyAliases = map[string]string{
 	"device_check_unavailable": "sweep.err.device_check_unavailable", "dirty_service_requires_bound_recovery": "err.dirty_service_recovery_required", "download_failed": "core.install.err.download_failed",
 	"engine_environment_invalid": "err.engine_isolation_invalid", "engine_orphaned": "core.engine.err.handle_orphan_first", "engine_owner_write_failed": "core.engine.err.owner_write_failed",
 	"engine_process_isolation_failed": "err.engine_isolation_invalid", "engine_stop_failed": "core.engine.err.orphan_stop_failed", "engine_stopping": "common.conflict.engine_stopping",
-	"engine_working_directory_invalid": "err.engine_isolation_invalid", "install_failed": "core.install.err.auto_install_failed", "insufficient_disk_space": "err.polystrata.disk_insufficient",
+	"engine_working_directory_invalid": "err.engine_isolation_invalid", "install_failed": "core.install.err.auto_install_failed",
 	"invalid_model_source": "err.invalid_request", "local_engine_chat_template_unavailable": "err.chat_template_unavailable", "local_engine_installation_ineligible": "err.local.installation_invalid",
 	"local_engine_installation_rejected": "err.local.installation_invalid", "local_engine_installation_unreadable": "err.local.installation_invalid", "local_engine_polystrata_engine_missing": "err.polystrata.runtime_invalid",
 	"local_engine_requires_explicit_candidate": "err.local.explicit_candidate_required", "native_dirty_requires_bound_recovery": "err.dirty_service_recovery_required", "node_offline": "core.err.node_offline",
@@ -393,7 +393,7 @@ var knownErrorKeyAliases = map[string]string{
 }
 
 func humanKnownFor(locale, code string) (string, bool) {
-	if code == "" || code == "unknown_code" || code == "model_context_unsupported_detail" {
+	if code == "" || code == "unknown_code" || code == "model_context_unsupported_detail" || code == "insufficient_disk_space_detail" {
 		return "", false
 	}
 	if key, ok := knownErrorKeyAliases[code]; ok {
@@ -481,11 +481,7 @@ func resolveErrorBannerParts(e *core.ApiError) (headline string, extraLines []st
 	addExtra := func(line string) {
 		emitIf(line != "" && !seen[line], func() { seen[line], extraLines = true, append(extraLines, line) })
 	}
-	if reqCtx, okR := detailInt64(e.Details, "requested_context_size"); (e.Code == "model_context_unsupported" || slices.Contains(e.Limitations, "model_context_unsupported")) && okR && reqCtx > 0 {
-		if maxCtx, okM := detailInt64(e.Details, "max_context_size"); okM && maxCtx > 0 {
-			addExtra(l10n.TRf("err.model_context_unsupported_detail", "requested", strconv.FormatInt(reqCtx, 10), "max", strconv.FormatInt(maxCtx, 10)))
-		}
-	}
+	appendStructuredErrorExtraLines(e, addExtra)
 	if stop := strings.TrimSpace(stringDetail(e.Details, "stop_reason")); e.Code == "run_incomplete" && stop != "" {
 		addExtra(l10n.TR("common.stop_reason") + ": " + stopReasonLabelFor(stop))
 	}

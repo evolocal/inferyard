@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,7 +26,12 @@ import (
 
 const catalogRecSpec = "intent~{all|balanced|coding|fast|quality|long_context}=all curation~{all|verified|pending}=all engine~=all only-compatible:b quality-floor:f hardware-json~ models-dir~"
 
-var feedbackHardwareSnapshotFn = platforms.HardwareSnapshot
+var (
+	feedbackHardwareSnapshotFn = platforms.HardwareSnapshot
+	authOpenBrowserFn          = community.OpenBrowser
+	authLoginHTTPClient        *http.Client
+	cleanStdoutIsTTY           = func() bool { return isTerminalFile(os.Stdout) }
+)
 
 func init() {
 	registerCmds(map[string]func([]string) int{
@@ -107,7 +114,7 @@ func init() {
 				res, err := community.LogoutWithResult()
 				return okOrIO("auth logout", "logged_out", res, err)
 			}),
-			"login": optCmd("auth login", "timeout-seconds:f=180", handleAuthLogin),
+			"login": optCmd("auth login", "timeout-seconds:f=180 no-browser:b+ port:i=0", handleAuthLogin),
 		}),
 		"submit":   optCmd("submit", "run#% artifact-id~ visibility~=public note models-dir# dry-run:b", handleSubmit),
 		"feedback": runFeedback,
@@ -164,7 +171,22 @@ func handleClean(a *parsedOpts) int {
 		}
 		return emitIOError(cmd, err)
 	}
+	if !a.b("json") && cleanStdoutIsTTY() {
+		printCleanHuman(os.Stdout, res)
+		return exitOK
+	}
 	return emitOK(cmd, pick(res.DryRun, "dry_run", "cleaned"), res.ToDetails())
+}
+
+func printCleanHuman(w io.Writer, res cleanup.Result) {
+	if res.DryRun {
+		_, _ = fmt.Fprintf(w, "Clean dry run (%s, scope=%s): %d target(s), would reclaim %d bytes\n", res.Mode, res.Scope, len(res.Targets), res.ReclaimedBytes)
+	} else {
+		_, _ = fmt.Fprintf(w, "Cleaned (%s, scope=%s): removed %d/%d target(s), reclaimed %d bytes\n", res.Mode, res.Scope, len(res.Removed), len(res.Targets), res.ReclaimedBytes)
+	}
+	for _, target := range res.Targets {
+		_, _ = fmt.Fprintf(w, "  - %s\n", target)
+	}
 }
 
 func handleCatalogRecommend(cmd, okStatus string, a *parsedOpts) int {
@@ -221,12 +243,31 @@ func handleCatalogAdd(a *parsedOpts) int {
 }
 
 func handleAuthLogin(a *parsedOpts) int {
-	if a.f("timeout-seconds") <= 0 {
+	timeoutSec := a.f("timeout-seconds")
+	if math.IsNaN(timeoutSec) || math.IsInf(timeoutSec, 0) || timeoutSec <= 0 {
 		return emitArgumentError("auth login", "--timeout-seconds must be positive")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.f("timeout-seconds")*float64(time.Second)))
+	port := a.i("port")
+	if port < 0 || port > 65535 {
+		return emitArgumentError("auth login", "--port must be between 0 and 65535")
+	}
+	noBrowser := a.b("no-browser")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec*float64(time.Second)))
 	defer cancel()
-	creds, err := community.LoginWithGitHub(ctx, community.OpenBrowser, nil)
+	creds, err := community.LoginWithGitHubOptions(ctx, community.GitHubLoginOptions{
+		Port:        port,
+		NoBrowser:   noBrowser,
+		OpenBrowser: authOpenBrowserFn,
+		OnAuthURL: func(authURL string, callbackPort int) {
+			_, _ = fmt.Fprintf(os.Stderr, "Open this URL to sign in with GitHub:\n  %s\nWaiting for OAuth callback on http://127.0.0.1:%d/auth/callback\n", authURL, callbackPort)
+			if noBrowser {
+				_, _ = fmt.Fprintf(os.Stderr, "Headless / SSH session: forward the callback port from your local machine:\n  ssh -L %d:127.0.0.1:%d <host>\n", callbackPort, callbackPort)
+			}
+		},
+		OnBrowserOpenError: func(openErr error, _ string, callbackPort int) {
+			_, _ = fmt.Fprintf(os.Stderr, "Warning: could not open browser automatically (%v). Open the URL above manually; still waiting for callback.\nHeadless / SSH session: forward the callback port from your local machine:\n  ssh -L %d:127.0.0.1:%d <host>\n", openErr, callbackPort, callbackPort)
+		},
+	}, authLoginHTTPClient)
 	if err != nil {
 		return emitBlocked("auth login", "auth login", err.Error())
 	}
@@ -245,6 +286,19 @@ func handleSubmit(a *parsedOpts) int {
 			return emitIOError("submit", err)
 		}
 		return emitBlocked("submit", "submit", err.Error())
+	}
+	if a.b("dry-run") {
+		var missing []string
+		if res.Submission.HardwareClass == "unknown-hardware" || strings.EqualFold(strings.TrimSpace(res.Submission.HardwareLabel), "Unknown Hardware") {
+			missing = append(missing, "hardware")
+		}
+		if res.Submission.Backend == "unknown" {
+			missing = append(missing, "backend")
+		}
+		if len(missing) > 0 {
+			_, _ = fmt.Fprintf(os.Stderr, "Warning: dry-run submission is missing metadata (%s): hardware_class=%q backend=%q\n",
+				strings.Join(missing, ", "), res.Submission.HardwareClass, res.Submission.Backend)
+		}
 	}
 	return emitOK("submit", pick(a.b("dry-run"), "previewed", cmp.Or(res.Outcome, res.Status, "submitted")), res)
 }

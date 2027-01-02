@@ -94,7 +94,7 @@ func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
 			rawRows = lbFilterMap(lb.aggregates, func(a community.AggregateEntry) (leaderboardRow, bool) {
 				mm := resolveLeaderboardModelMeta(lb.metaIdx, a.ArtifactID, "", "", "")
 				hk, rsn := hw.resolve(a.HardwareClass), pick(strings.EqualFold(a.ReasoningMode, "on"), leaderboardReasonOn, leaderboardReasonOff)
-				return leaderboardRow{Key: lbFmt("agg|%s|%s|%s|%s|%s|%s|%s", a.ArtifactID, a.HardwareClass, a.Engine, a.Backend, a.Suite, a.BundleVersion, rsn), ArtifactID: a.ArtifactID, ModelTitle: mm.Title, Quantization: mm.Quantization, Publisher: mm.Publisher, ArtifactPublisher: mm.ArtifactPublisher, BaseModel: mm.BaseModel, SourceURL: mm.SourceURL, HardwareKey: hk, HardwareLabel: hw.label(hk), Engine: a.Engine, Backend: a.Backend, Suite: a.Suite, BundleVersion: a.BundleVersion, ReasoningMode: rsn, PassRate: a.MedianPassRate, MedianCategoryPassRates: a.MedianCategoryPassRates, LaunchConfig: a.RecommendedLaunchConfig, SpeedTPS: a.MedianTPS, SpeedMetric: a.SpeedMetric, SpeedRange: pick(a.SampleCount > 1 && a.P25TPS != nil && a.P75TPS != nil, lbFmt("%.0f-%.0f", lbPtr(a.P25TPS), lbPtr(a.P75TPS)), ""), PeakMemBytes: a.MedianPeakMemBytes, PeakGPUMemBytes: a.MedianPeakGPUMemBytes, LatencyP50Ms: a.MedianLatencyP50Ms, Date: a.UpdatedAt, SampleCount: a.SampleCount, ContributorCount: a.ContributorCount}, a.Suite != community.SVGSuite
+				return leaderboardRow{Key: lbFmt("agg|%s|%s|%s|%s|%s|%s|%s|%s|%d", a.ArtifactID, a.HardwareClass, a.Engine, a.Backend, a.Suite, a.BundleVersion, rsn, lbTrim(a.AgentID), a.ContextTier), ArtifactID: a.ArtifactID, ModelTitle: mm.Title, Quantization: mm.Quantization, Publisher: mm.Publisher, ArtifactPublisher: mm.ArtifactPublisher, BaseModel: mm.BaseModel, SourceURL: mm.SourceURL, HardwareKey: hk, HardwareLabel: hw.label(hk), Engine: a.Engine, Backend: a.Backend, Suite: a.Suite, BundleVersion: a.BundleVersion, ReasoningMode: rsn, PassRate: a.MedianPassRate, MedianCategoryPassRates: a.MedianCategoryPassRates, LaunchConfig: a.RecommendedLaunchConfig, AgentID: lbTrim(a.AgentID), AgentMetrics: a.MedianAgentMetrics, SpeedTPS: a.MedianTPS, SpeedMetric: a.SpeedMetric, SpeedRange: pick(a.SampleCount > 1 && a.P25TPS != nil && a.P75TPS != nil, lbFmt("%.0f-%.0f", lbPtr(a.P25TPS), lbPtr(a.P75TPS)), ""), PeakMemBytes: a.MedianPeakMemBytes, PeakGPUMemBytes: a.MedianPeakGPUMemBytes, LatencyP50Ms: a.MedianLatencyP50Ms, Date: a.UpdatedAt, SampleCount: a.SampleCount, ContributorCount: a.ContributorCount, ContextTier: a.ContextTier}, a.Suite != community.SVGSuite
 			})
 		} else {
 			rawRows = lbFilterMap(lb.submissions, func(sub community.PublicSubmission) (leaderboardRow, bool) {
@@ -102,6 +102,7 @@ func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
 			})
 		}
 	}
+	rawRows = filterLeaderboardSecurityRows(rawRows)
 	var opts [4][]string
 	hwLbl := map[string]string{}
 	for _, r := range rawRows {
@@ -161,7 +162,7 @@ func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
 }
 
 func leaderboardSecondaryFilterCount(f leaderboardFilters) (n int) {
-	for _, on := range [5]bool{f.Hardware != "", f.Engine != "", f.Quant != "", f.Reasoning != "" && f.Reasoning != leaderboardReasonAll, f.GroupBy != "" && f.GroupBy != leaderboardGroupAuto} {
+	for _, on := range [6]bool{f.Hardware != "", f.Engine != "", f.Quant != "", f.Reasoning != "" && f.Reasoning != leaderboardReasonAll, f.GroupBy != "" && f.GroupBy != leaderboardGroupAuto, f.IncludeSmoke} {
 		n += pick(on, 1, 0)
 	}
 	return
@@ -237,6 +238,7 @@ func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, hwLbl map
 						bindSignal(&f.Reasoning, false, rp)
 						vStack(rel.Atomic, func() { secondaryCaption(rLblF); segmentedControl(rLblF, &f.Reasoning, rOpts).Key("lb-reasoning") })
 						sel("lb-group", "community.leaderboard.filter.group", &f.GroupBy, trSelectOpts(leaderboardGroupAuto, "community.leaderboard.group.auto", leaderboardGroupModel, "community.leaderboard.group.model", leaderboardGroupHardware, "community.leaderboard.group.hardware", leaderboardGroupEngine, "community.leaderboard.group.engine", leaderboardGroupQuant, "community.leaderboard.group.quant", leaderboardGroupNone, "community.leaderboard.group.none"), false, 168)
+						design.Checkbox(bindSignal(&f.IncludeSmoke, true, func(bool) { lb.page = 0 }), tr("community.leaderboard.filter.include_smoke")).Key("lb-include-smoke")
 						cardDivider()
 						reset := s.lbN(func() {
 							*f, lb.page = defaultLeaderboardFilters(), 0
