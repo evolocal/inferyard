@@ -340,6 +340,13 @@
       },
       "minItems": 0
     },
+    "tiebreaks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/abba_tiebreak"
+      },
+      "minItems": 0
+    },
     "schema_version": {
       "type": "integer",
       "const": 3
@@ -441,6 +448,166 @@
         "new_pass",
         "new_fail",
         "net_delta"
+      ],
+      "additionalProperties": false
+    },
+    "abba_tiebreak": {
+      "type": "object",
+      "properties": {
+        "cohort_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "context_size": {
+          "$ref": "#/$defs/nullable_non_negative_integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "confirmed",
+            "inconclusive",
+            "blocked",
+            "failed"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "candidate_a_trial_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "candidate_b_trial_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "speed_metric": {
+          "type": "string",
+          "enum": [
+            "decode_tokens_per_second",
+            "output_tokens_per_second"
+          ]
+        },
+        "initial_delta_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "noise_band_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "winner_side": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "a",
+                "b"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "winner_trial_id": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "flipped": {
+          "type": "boolean"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "leaning",
+            "failed",
+            "blocked"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "noise": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "clean",
+                "noisy",
+                "paused"
+              ]
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        "paired_flips": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/paired_flips"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abba": {
+          "type": "object"
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "minItems": 0
+        },
+        "started_at": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        },
+        "finished_at": {
+          "$ref": "#/$defs/nullable_non_empty_string"
+        }
+      },
+      "required": [
+        "cohort_key",
+        "group",
+        "status",
+        "candidate_a_trial_id",
+        "candidate_b_trial_id",
+        "speed_metric",
+        "noise_band_pct",
+        "flipped",
+        "verdict"
       ],
       "additionalProperties": false
     }

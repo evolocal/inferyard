@@ -149,11 +149,19 @@ func BuildSweepLiveProgress(rec SweepRecord, activeDetail *RunTaskDetail, at tim
 	if out.TotalItems > 0 {
 		out.OverallFraction = max(0, min(1, (float64(out.FinishedItems)+itemFrac)/float64(out.TotalItems)))
 	}
+	tbRemBlocks, tbActive := applySweepTiebreakLiveProgress(rec, activeDetail, at, &out)
 	if rec.State != SweepStateRunning {
 		if out.RemainingItems == 0 {
 			out.EstimatedRemainingMS = ptr(int64(0))
 		}
 		return out
+	}
+	if tbRemBlocks > 0 {
+		if tbActive {
+			pendingCount += max(0, tbRemBlocks-1)
+		} else {
+			pendingCount += tbRemBlocks
+		}
 	}
 	var avgItemMS float64
 	if finishedDurCount > 0 {
@@ -167,7 +175,11 @@ func BuildSweepLiveProgress(rec SweepRecord, activeDetail *RunTaskDetail, at tim
 			hasActiveRem = true
 			activeTotalEstMS = float64(out.ActiveItem.ElapsedMS) + activeRemMS
 		} else if finishedDurCount > 0 {
-			activeRemMS = max(0, avgItemMS-float64(out.ActiveItem.ElapsedMS))
+			if tbActive {
+				activeRemMS = avgItemMS
+			} else {
+				activeRemMS = max(0, avgItemMS-float64(out.ActiveItem.ElapsedMS))
+			}
 			hasActiveRem = true
 		}
 	}
@@ -230,6 +242,9 @@ func (s *Service) SweepProgressForRecord(rec SweepRecord) SweepLiveProgress {
 				detail = s.lookupSweepTaskDetail(rec.NodeID, taskID)
 				break
 			}
+		}
+		if detail == nil && rec.Tiebreak != nil && rec.Tiebreak.State == SweepTiebreakRunning && strings.TrimSpace(rec.Tiebreak.ActiveTaskID) != "" {
+			detail = s.lookupSweepTaskDetail(rec.NodeID, strings.TrimSpace(rec.Tiebreak.ActiveTaskID))
 		}
 	}
 	return BuildSweepLiveProgress(rec, detail, time.Now())

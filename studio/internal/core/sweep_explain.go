@@ -41,8 +41,9 @@ type SweepRecommendationExplanation struct {
 	WinnerContext    *int64              `json:"winner_context,omitempty"`
 	QualityDelta     *int64              `json:"quality_delta,omitempty"`
 	SpeedDeltaPct    *float64            `json:"speed_delta_pct,omitempty"`
-	MemoryDeltaBytes *float64            `json:"memory_delta_bytes,omitempty"`
-	ContextDelta     *int64              `json:"context_delta,omitempty"`
+	MemoryDeltaBytes *float64           `json:"memory_delta_bytes,omitempty"`
+	ContextDelta     *int64             `json:"context_delta,omitempty"`
+	Tiebreak         *SweepTiebreakABBA `json:"tiebreak,omitempty"`
 }
 
 type SweepPreferenceRanking struct {
@@ -142,7 +143,7 @@ func buildSweepExplanation(
 	if win.contextSize > 0 || ru.contextSize > 0 {
 		exp.ContextDelta = ptr(win.contextSize - ru.contextSize)
 	}
-	if reasonCode == SweepReasonTieWithinNoise {
+	if reasonCode == SweepReasonTieWithinNoise || reasonCode == SweepReasonABBALeaning {
 		exp.TieBreaker = classifyNoiseTieBreaker(win, ru)
 	}
 	return exp
@@ -233,7 +234,11 @@ func RankSweepItemsWithPreference(items []SweepItem, floor float64, metric strin
 }
 
 func (rec SweepRecord) RankWithPreference(pref SweepRankPreference) SweepPreferenceRanking {
-	return RankSweepItemsWithPreference(rec.Items, rec.SpeedFloorTPS, SweepDisplayMetric(rec), pref)
+	res := RankSweepItemsWithPreference(rec.Items, rec.SpeedFloorTPS, SweepDisplayMetric(rec), pref)
+	if ParseSweepRankPreference(string(pref)) == SweepPrefRecommended {
+		applySweepTiebreakPreferenceRanking(rec, &res)
+	}
+	return res
 }
 
 func SweepSpeedTPS(m *ReportCompareMetrics, metric string) *float64 { return CompareSpeed(m, metric) }
@@ -474,7 +479,7 @@ func (rec SweepRecord) EffectiveRecommendation() *SweepRecommendation {
 	}
 	if len(lossless) == 0 {
 		i, reason := pickBestEntry(lossy)
-		return &SweepRecommendation{Index: ptr(lossy[i].index), Reason: reason, SpeedMetric: metric, Lossy: true}
+		return applySweepTiebreakRecommendation(rec, &SweepRecommendation{Index: ptr(lossy[i].index), Reason: reason, SpeedMetric: metric, Lossy: true})
 	}
 	i, reason := pickBestEntry(lossless)
 	win := lossless[i]
@@ -486,5 +491,5 @@ func (rec SweepRecord) EffectiveRecommendation() *SweepRecommendation {
 			reason = allReason
 		}
 	}
-	return &SweepRecommendation{Index: ptr(win.index), Reason: reason, SpeedMetric: metric}
+	return applySweepTiebreakRecommendation(rec, &SweepRecommendation{Index: ptr(win.index), Reason: reason, SpeedMetric: metric})
 }
