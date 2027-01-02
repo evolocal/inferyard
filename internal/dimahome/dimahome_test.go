@@ -240,3 +240,42 @@ func TestCloseTracksPreStopPIDWhenDaemonStopClearsCmdline(t *testing.T) {
 		t.Fatalf("expected graceful wait without spurious signals while daemon stop exited, got term=%d kill=%d", termCalls, killCalls)
 	}
 }
+
+func TestCloseNeverKillsUnconfirmedRecycledPreStopPID(t *testing.T) {
+	homeDir := filepath.Join(t.TempDir(), "isolated-dima-recycled")
+	if err := os.MkdirAll(homeDir, 0o700); err != nil {
+		t.Fatalf("mkdir homeDir: %v", err)
+	}
+	h := &Handle{Dir: homeDir, canonicalDir: homeDir}
+	recycled := procEntry{PID: 4242, PPID: 1, Argv: []string{"dimcode-server", "--product-home", homeDir}}
+	termCalls := 0
+	killCalls := 0
+
+	deps := closeDeps{
+		runStop: func(_ context.Context, _, _ string, _ []string) error {
+			recycled.Argv = []string{"unrelated-editor"}
+			return nil
+		},
+		findProcesses: func(targets []string) ([]procEntry, error) {
+			return filterProcessesForTargets([]procEntry{recycled}, os.Getpid(), targets), nil
+		},
+		signalTerm: func(_ int) error {
+			termCalls++
+			return nil
+		},
+		signalKill: func(_ int) error {
+			killCalls++
+			return nil
+		},
+		isPIDAlive: func(pid int) bool {
+			return pid == 4242
+		},
+	}
+
+	if err := h.closeWithDeps("fake-dima", nil, CloseOptions{TermGrace: 50 * time.Millisecond, KillGrace: 50 * time.Millisecond}, deps); err != nil {
+		t.Fatalf("closeWithDeps failed on recycled PID: %v", err)
+	}
+	if termCalls != 0 || killCalls != 0 {
+		t.Fatalf("must never signal unconfirmed recycled pre-stop PID, got term=%d kill=%d", termCalls, killCalls)
+	}
+}

@@ -473,6 +473,14 @@ class TestGovernanceZeroComments(unittest.TestCase):
             self.assertNotEqual(renamed_blocked.returncode, 0)
             self.assertIn("BLOCKED expanded.txt: oversized", renamed_blocked.stderr)
 
+    def test_all_windows_go_packages_covered_by_pr_and_merge_queue_ci(self) -> None:
+        import test_changed
+        import test_test_changed_edges
+
+        studio_check = (REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
+        errs = test_test_changed_edges._validate_windows_ci_coverage(REPO_ROOT, test_changed.WIN_CORE_PREFIXES, studio_check)
+        self.assertEqual(errs, [], msg="\n".join(errs))
+
 
 if __name__ == "__main__":
     unittest.main()

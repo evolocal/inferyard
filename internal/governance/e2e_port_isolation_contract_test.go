@@ -48,13 +48,17 @@ func validateStudioE2EPortIsolation(files map[string][]byte) []string {
 			if !isParallel {
 				continue
 			}
+			zeroIntVars := collectZeroIntVars(fn.Body)
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch node := n.(type) {
 				case *ast.CompositeLit:
-					if isStandaloneStartRequestType(node.Type) && !hasStructKey(node, "Port") {
-						errs = append(errs, fmt.Sprintf("%s:%s runs in parallel and builds StandaloneStartRequest without explicit Port (races on default port 48857)", rel, fn.Name.Name))
+					if isStandaloneStartRequestType(node.Type) && !hasNonZeroPortField(node, zeroIntVars) {
+						errs = append(errs, fmt.Sprintf("%s:%s runs in parallel and builds StandaloneStartRequest without explicit non-zero Port (races on default port 48857)", rel, fn.Name.Name))
 					}
 				case *ast.CallExpr:
+					if isZeroPortStandaloneHelperCall(node, zeroIntVars) {
+						errs = append(errs, fmt.Sprintf("%s:%s runs in parallel and calls startStandaloneOrFail with zero Port (races on default port 48857)", rel, fn.Name.Name))
+					}
 					if isDefaultPortEngineCall(node) {
 						usesDefaultPortFlow = true
 					}
@@ -94,17 +98,78 @@ func isStandaloneStartRequestType(expr ast.Expr) bool {
 	}
 }
 
-func hasStructKey(lit *ast.CompositeLit, key string) bool {
+func collectZeroIntVars(body *ast.BlockStmt) map[string]bool {
+	zeros := make(map[string]bool)
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.AssignStmt:
+			for i, lhs := range node.Lhs {
+				id, ok := lhs.(*ast.Ident)
+				if !ok || id.Name == "_" {
+					continue
+				}
+				if i < len(node.Rhs) && isZeroIntExpr(node.Rhs[i], zeros) {
+					zeros[id.Name] = true
+				} else {
+					delete(zeros, id.Name)
+				}
+			}
+		case *ast.ValueSpec:
+			for i, id := range node.Names {
+				if id.Name == "_" {
+					continue
+				}
+				if len(node.Values) == 0 || (i < len(node.Values) && isZeroIntExpr(node.Values[i], zeros)) {
+					zeros[id.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	return zeros
+}
+
+func isZeroIntExpr(expr ast.Expr, zeroVars map[string]bool) bool {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.INT {
+			return false
+		}
+		v, err := strconv.ParseInt(e.Value, 0, 64)
+		return err == nil && v == 0
+	case *ast.Ident:
+		return zeroVars[e.Name]
+	case *ast.ParenExpr:
+		return isZeroIntExpr(e.X, zeroVars)
+	case *ast.CallExpr:
+		if id, ok := e.Fun.(*ast.Ident); ok && (id.Name == "int" || id.Name == "int64") && len(e.Args) == 1 {
+			return isZeroIntExpr(e.Args[0], zeroVars)
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func hasNonZeroPortField(lit *ast.CompositeLit, zeroVars map[string]bool) bool {
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
 			continue
 		}
-		if id, ok := kv.Key.(*ast.Ident); ok && id.Name == key {
-			return true
+		if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "Port" {
+			return !isZeroIntExpr(kv.Value, zeroVars)
 		}
 	}
 	return false
+}
+
+func isZeroPortStandaloneHelperCall(call *ast.CallExpr, zeroVars map[string]bool) bool {
+	id, ok := call.Fun.(*ast.Ident)
+	if !ok || id.Name != "startStandaloneOrFail" || len(call.Args) < 5 {
+		return false
+	}
+	return isZeroIntExpr(call.Args[4], zeroVars)
 }
 
 func isDefaultPortEngineCall(call *ast.CallExpr) bool {
@@ -173,6 +238,21 @@ func TestBadStandalone(t *testing.T) {
 	}
 	if errs := validateStudioE2EPortIsolation(badStandalone); len(errs) == 0 {
 		t.Fatal("expected validator to reject parallel StandaloneStartRequest without Port")
+	}
+
+	badZeroPort := map[string][]byte{
+		"studio/tests/e2e/zero_test.go": []byte(`package e2e
+import "testing"
+func TestBadZeroPort(t *testing.T) {
+	allowParallel(t)
+	port := 0
+	_ = core.StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 2048, Port: port}
+	_ = startStandaloneOrFail(t, svc, "m", "e", 0)
+}
+`),
+	}
+	if errs := validateStudioE2EPortIsolation(badZeroPort); len(errs) != 2 {
+		t.Fatalf("expected validator to reject both zero-port struct field and helper call, got: %v", errs)
 	}
 
 	badDualDefault := map[string][]byte{

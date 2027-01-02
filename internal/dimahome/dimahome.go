@@ -132,11 +132,11 @@ func (h *Handle) closeWithDeps(binPath string, env []string, opts CloseOptions, 
 	}
 
 	targets := h.matchTargets()
-	var trackedPIDs []int
+	var preStopPIDs []int
 	var stopErr error
 	if strings.TrimSpace(binPath) != "" {
 		if preStop, err := deps.findProcesses(targets); err == nil && len(preStop) > 0 {
-			trackedPIDs = appendUniquePIDs(trackedPIDs, preStop)
+			preStopPIDs = appendUniquePIDs(preStopPIDs, preStop)
 		}
 		stopCtx, cancel := context.WithTimeout(context.Background(), gracefulTimeout)
 		stopErr = deps.runStop(stopCtx, binPath, h.Dir, env)
@@ -144,13 +144,12 @@ func (h *Handle) closeWithDeps(binPath string, env []string, opts CloseOptions, 
 	}
 
 	remaining, scanErr := deps.findProcesses(targets)
+	var trackedPIDs []int
 	if scanErr == nil && len(remaining) > 0 {
 		trackedPIDs = appendUniquePIDs(trackedPIDs, remaining)
 		for _, proc := range remaining {
 			_ = deps.signalTerm(proc.PID)
 		}
-		remaining, trackedPIDs, scanErr = waitProcessesGoneWithDeps(targets, trackedPIDs, termGrace, deps)
-	} else if scanErr == nil && len(trackedPIDs) > 0 {
 		remaining, trackedPIDs, scanErr = waitProcessesGoneWithDeps(targets, trackedPIDs, termGrace, deps)
 	}
 	if scanErr == nil && (len(remaining) > 0 || len(trackedPIDs) > 0) {
@@ -159,6 +158,11 @@ func (h *Handle) closeWithDeps(binPath string, env []string, opts CloseOptions, 
 			_ = deps.signalKill(pid)
 		}
 		remaining, trackedPIDs, scanErr = waitProcessesGoneWithDeps(targets, trackedPIDs, killGrace, deps)
+	}
+	if scanErr == nil && len(remaining) == 0 && len(trackedPIDs) == 0 && len(preStopPIDs) > 0 {
+		var waitOnlyRemaining []procEntry
+		waitOnlyRemaining, _, scanErr = waitProcessesGoneWithDeps(targets, preStopPIDs, termGrace, deps)
+		remaining = waitOnlyRemaining
 	}
 	if scanErr != nil {
 		return fmt.Errorf("scan surviving dima processes for %s (stop_err=%v): %w", h.Dir, stopErr, scanErr)
