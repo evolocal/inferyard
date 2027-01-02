@@ -85,7 +85,7 @@ func TestSweepResultABBATiebreakHeadlessBilingual(t *testing.T) {
 			s.openSweepInOptimize(recRunning.ID)
 			tt3 := rdRenderShell(t, s, 1740, 950, true)
 
-			requireTexts(t, tt3, tr("sweep.stage.tiebreak_washout"))
+			requireTexts(t, tt3, tr("sweep.stage.tiebreak_washout"), trf("sweep.result.progress", "finished", 3, "total", 6, "remaining", 3))
 			saveWashoutPreviewPNG(t, tt3, "sweep-abba-washout-live-"+lang+".png")
 		})
 	}

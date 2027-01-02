@@ -275,6 +275,8 @@ func TestSweepTiebreakThermalCarryoverLeaningAndLiveProgress(t *testing.T) {
 	running := makeThreeItemSweepRecord("sw-live", catalog.RecommendationReasoningMode, false)
 	for i := range running.Items {
 		running.Items[i].Status = SweepItemDone
+		running.Items[i].StartedAt = cur.Add(-time.Duration(3-i) * time.Minute).Format(time.RFC3339Nano)
+		running.Items[i].FinishedAt = cur.Add(-time.Duration(2-i) * time.Minute).Format(time.RFC3339Nano)
 	}
 	running.Tiebreak = &SweepTiebreakABBA{
 		State: SweepTiebreakRunning, Stage: SweepStageTiebreakWashout,
@@ -285,8 +287,20 @@ func TestSweepTiebreakThermalCarryoverLeaningAndLiveProgress(t *testing.T) {
 	if lp.RemainingItems != 3 || lp.ActiveItem == nil || lp.ActiveItem.Stage != SweepStageTiebreakWashout || lp.ActiveItem.ItemIndex != 1 {
 		t.Fatalf("unexpected tiebreak live progress: %+v", lp)
 	}
+	if lp.EstimatedRemainingMS == nil || *lp.EstimatedRemainingMS <= 0 {
+		t.Fatalf("expected positive ETA while 3 tiebreak blocks remain, got %+v", lp.EstimatedRemainingMS)
+	}
 	if lp.OverallFraction <= 0.5 || lp.OverallFraction >= 0.7 {
 		t.Fatalf("expected overall fraction ~4/7, got %.3f", lp.OverallFraction)
+	}
+	runningNoDur := makeThreeItemSweepRecord("sw-live-nodur", catalog.RecommendationReasoningMode, false)
+	for i := range runningNoDur.Items {
+		runningNoDur.Items[i].Status = SweepItemDone
+	}
+	runningNoDur.Tiebreak = running.Tiebreak
+	lpNoDur := BuildSweepLiveProgress(runningNoDur, nil, cur.Add(10*time.Second))
+	if lpNoDur.EstimatedRemainingMS != nil {
+		t.Fatalf("expected nil ETA when duration cannot be estimated, got %d", *lpNoDur.EstimatedRemainingMS)
 	}
 
 	optOut := makeThreeItemSweepRecord("sw-optout", catalog.RecommendationReasoningMode, true)

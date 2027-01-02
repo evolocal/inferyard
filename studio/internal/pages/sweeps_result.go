@@ -355,7 +355,7 @@ func (v *viewState) swpSummaryCard(rec swpRec) {
 	prog := func() {
 		swpRev("sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, func() {
 			frac := pick(liveProg.OverallFraction > 0, liveProg.OverallFraction, float64(finished)/float64(total))
-			lbl, actFg, pct := trf("sweep.result.progress", "finished", finished, "total", total, "remaining", active), t.State.ForKind(swpSA), swpFmt("%d%%", int(math.Round(frac*100)))
+			lbl, actFg, pct := sweepLiveProgressLabel(rec, finished, total, active, liveProg), t.State.ForKind(swpSA), swpFmt("%d%%", int(math.Round(frac*100)))
 			pctSt, dm := s.Of(s.MinWidth(tabularSampleWidth("100%", capSz, 700)), swpNoShr, s.Justify(s.End)), design.DotMatrixOptions{Key: "sweep-progress-helix-" + rec.ID, Pattern: dots.PatternHelix, Lattice: dots.LatticeRounded, Size: 16, Grid: 5, Color: actFg, Decorative: true}
 			p1, p2, p3 := func() { design.DotMatrix(dm) }, func() { prettyText(lbl).Style(scFont(capSz, 400, clr.FgSecondary, true), swpGrow0) }, func() {
 				hCenter(rel.Tight, func() {

@@ -104,6 +104,22 @@ func TestIsCloseTopTwoGates(t *testing.T) {
 	) {
 		t.Fatal("disabled policy must not trigger tiebreak")
 	}
+
+	if IsCloseTopTwo(
+		CloseWinnerCandidate{ID: "a", Passed: nil, SpeedTPS: 50.0},
+		CloseWinnerCandidate{ID: "b", Passed: nil, SpeedTPS: 50.0},
+		pol,
+	) {
+		t.Fatal("unscored candidates with nil Passed must not trigger tiebreak")
+	}
+	zero := int64(0)
+	if !IsCloseTopTwo(
+		CloseWinnerCandidate{ID: "a", Passed: &zero, SpeedTPS: 50.0},
+		CloseWinnerCandidate{ID: "b", Passed: &zero, SpeedTPS: 50.0},
+		pol,
+	) {
+		t.Fatal("real zero score candidates within noise band must remain comparable")
+	}
 }
 
 func TestRunABBATiebreakSymmetricConfirmedFlippedAndConfounders(t *testing.T) {
@@ -266,6 +282,83 @@ func TestRunABBATiebreakSymmetricConfirmedFlippedAndConfounders(t *testing.T) {
 		}
 		if res.Status != TiebreakStatusInconclusive || res.Verdict != VerdictLeaning || !slices.Contains(res.Reasons, "baseline_drift") {
 			t.Fatalf("expected baseline drift downgrade to leaning, got %+v", res)
+		}
+	})
+
+	t.Run("quality_win_gated_by_noise_and_drift", func(t *testing.T) {
+		clk, _ := makeFakeWashoutClock(baseTime)
+		sampler := &scriptedThermalSampler{readings: []platforms.ThermalReading{testThermalReading(48.0, 3.0e9)}}
+		p90, p98 := int64(90), int64(98)
+		res, err := RunABBATiebreak(context.Background(), ABBATiebreakRequest{
+			CandidateAID: "cfg-a", CandidateBID: "cfg-b", SpeedMetric: "decode_tokens_per_second",
+			Policy: pol, Sampler: sampler, Clock: clk,
+			RunBlock: func(_ context.Context, sp ABBATiebreakBlockSpec) (ABBATiebreakBlockObservation, error) {
+				p := p90
+				if sp.Side == "b" {
+					p = p98
+				}
+				return ABBATiebreakBlockObservation{RunID: sp.Block, SpeedTPS: floatPtr(50.0), Passed: &p, Total: &tot, NoiseStatus: NoiseNoisy}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunABBATiebreak: %v", err)
+		}
+		if res.Status != TiebreakStatusInconclusive || res.Verdict != VerdictLeaning || res.WinnerSide != "" || !slices.Contains(res.Reasons, "noisy_environment") {
+			t.Fatalf("expected noisy quality win downgraded to leaning, got %+v", res)
+		}
+	})
+
+	t.Run("washout_timeout_blocks_confirmation", func(t *testing.T) {
+		clk, _ := makeFakeWashoutClock(baseTime)
+		polTight := pol
+		polTight.Washout.MinSeconds, polTight.Washout.MaxSeconds = 5, 5
+		sampler := &scriptedThermalSampler{readings: []platforms.ThermalReading{
+			testThermalReading(58.0, 3.0e9),
+			testThermalReading(58.0, 3.0e9),
+		}}
+		res, err := RunABBATiebreak(context.Background(), ABBATiebreakRequest{
+			CandidateAID: "cfg-a", CandidateBID: "cfg-b", SpeedMetric: "decode_tokens_per_second",
+			Policy: polTight, Sampler: sampler,
+			InitialThermal: NewThermalReading("fake", map[string]float64{"gpu": 50.0}, map[string]float64{"cpu0": 3.0e9}),
+			Clock:          clk,
+			RunBlock: func(_ context.Context, sp ABBATiebreakBlockSpec) (ABBATiebreakBlockObservation, error) {
+				spd := 50.0
+				if sp.Side == "b" {
+					spd = 56.0
+				}
+				return ABBATiebreakBlockObservation{RunID: sp.Block, SpeedTPS: floatPtr(spd), Passed: &p95, Total: &tot, NoiseStatus: NoiseClean}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunABBATiebreak: %v", err)
+		}
+		if res.Status != TiebreakStatusInconclusive || res.Verdict != VerdictLeaning || res.WinnerSide != "" || !slices.Contains(res.Reasons, "washout_timed_out") {
+			t.Fatalf("expected pre-ABBA washout timeout downgraded to leaning, got %+v", res)
+		}
+	})
+
+	t.Run("missing_b2_speed_prevents_confirmation", func(t *testing.T) {
+		clk, _ := makeFakeWashoutClock(baseTime)
+		sampler := &scriptedThermalSampler{readings: []platforms.ThermalReading{testThermalReading(48.0, 3.0e9)}}
+		res, err := RunABBATiebreak(context.Background(), ABBATiebreakRequest{
+			CandidateAID: "cfg-a", CandidateBID: "cfg-b", SpeedMetric: "decode_tokens_per_second",
+			Policy: pol, Sampler: sampler, Clock: clk,
+			RunBlock: func(_ context.Context, sp ABBATiebreakBlockSpec) (ABBATiebreakBlockObservation, error) {
+				var spd *float64
+				switch sp.Block {
+				case "abba_a_1", "abba_a_2":
+					spd = floatPtr(50.0)
+				case "abba_b_1":
+					spd = floatPtr(56.0)
+				}
+				return ABBATiebreakBlockObservation{RunID: sp.Block, SpeedTPS: spd, Passed: &p95, Total: &tot, NoiseStatus: NoiseClean}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunABBATiebreak: %v", err)
+		}
+		if res.Status != TiebreakStatusInconclusive || res.Verdict != VerdictLeaning || res.WinnerSide != "" || !slices.Contains(res.Reasons, "insufficient_samples") {
+			t.Fatalf("expected missing B2 speed downgraded to leaning, got %+v", res)
 		}
 	})
 }

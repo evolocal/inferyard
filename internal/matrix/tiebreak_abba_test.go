@@ -265,4 +265,24 @@ func TestMatrixTiebreakThermalCarryoverDowngradesAndOptOutWorks(t *testing.T) {
 	if !slices.Contains(reasons, "thermal_carryover") {
 		t.Fatalf("expected thermal_carryover reason, got %v", reasons)
 	}
+
+	planUnscored := matrixThreeVariantPlan("mx-unscored", nil)
+	planUnscored["suite"] = "zh-svg-pelican"
+	unscoredRuns := 0
+	codeU, sumU, err := RunMatrix(context.Background(), writeJSONTestFile(t, filepath.Join(tmp, "unscored.json"), planUnscored), filepath.Join(tmp, "out-unscored"), MatrixDeps{
+		RunTrial: func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+			unscoredRuns++
+			runDir := filepath.Join(jobDir, "run")
+			_ = os.MkdirAll(runDir, 0o755)
+			return TrialOutcome{
+				State: "done", RunPath: runDir,
+				Metrics: map[string]any{"passed": nil, "total": nil, "decode_tokens_per_second": 50.0, "peak_rss_bytes": 4e9},
+				Tuning:  &TrialTuningEvidence{NoiseStatus: &clean},
+			}, nil
+		},
+		ExportReport: fakeExporter(t), Probes: okProbes(32), SettleDuration: zeroDurationPtr(),
+	})
+	if err != nil || codeU != ExitComplete || unscoredRuns != 3 || sumU["tiebreaks"] != nil {
+		t.Fatalf("unscored suite must not trigger tiebreak: code=%d err=%v runs=%d tb=%+v", codeU, err, unscoredRuns, sumU["tiebreaks"])
+	}
 }

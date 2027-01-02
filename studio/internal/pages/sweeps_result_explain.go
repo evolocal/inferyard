@@ -128,6 +128,16 @@ func sweepNoiseExplanationText(exp core.SweepRecommendationExplanation) string {
 	return tr("sweep.recommend.noise_note")
 }
 
+func sweepLiveProgressLabel(rec swpRec, finished, total, active int, liveProg core.SweepLiveProgress) string {
+	dispFinished, dispTotal, dispRemaining := finished, total, active
+	if tb := rec.Tiebreak; tb != nil && tb.State == core.SweepTiebreakRunning && tb.TotalBlocks > 0 {
+		dispFinished = finished + tb.CompletedBlocks
+		dispTotal = total + tb.TotalBlocks
+		dispRemaining = liveProg.RemainingItems
+	}
+	return trf("sweep.result.progress", "finished", dispFinished, "total", dispTotal, "remaining", dispRemaining)
+}
+
 func (v *viewState) renderSweepActiveLiveProgressRows(rec swpRec, liveProg core.SweepLiveProgress) {
 	rendered := false
 	for _, it := range rec.Items {

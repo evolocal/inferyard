@@ -214,13 +214,17 @@ func detectMatrixCloseWinnerPairs(trials []Trial, records []map[string]any, scop
 			if optionalInt64Val(rec["startup_params_mismatch_count"]) > 0 || asString(rec["noise_status"]) == tuning.NoisePaused {
 				continue
 			}
+			passed := optionalInt64Ptr(rec["passed"])
+			if passed == nil {
+				continue
+			}
 			sp, ok := asFloat64(rec[metric])
 			if !ok || sp <= 0 {
 				continue
 			}
 			rss, hasRSS := asFloat64(rec["peak_rss_bytes"])
 			cand := matrixCohortCandidate{
-				trialIdx: idx, trial: trials[idx], passed: optionalInt64Ptr(rec["passed"]),
+				trialIdx: idx, trial: trials[idx], passed: passed,
 				speed: sp, peakRSS: rss, hasRSS: hasRSS && rss >= 0,
 				lossy: asBool(rec["lossy"]), noise: asString(rec["noise_status"]),
 			}
@@ -272,21 +276,26 @@ func matrixCohortSpeedMetric(idxs []int, records []map[string]any) string {
 
 func selectCloseCohortTopTwo(pool []matrixCohortCandidate, pol tuning.CloseWinnerPolicy) (matrixCohortCandidate, matrixCohortCandidate, bool) {
 	pol = tuning.NormalizeCloseWinnerPolicy(pol)
-	allHavePassed := !slices.ContainsFunc(pool, func(c matrixCohortCandidate) bool { return c.passed == nil })
-	contenders := slices.Clone(pool)
-	if allHavePassed {
-		maxPassed := *contenders[0].passed
-		for _, c := range contenders[1:] {
-			maxPassed = max(maxPassed, *c.passed)
+	contenders := make([]matrixCohortCandidate, 0, len(pool))
+	for _, c := range pool {
+		if c.passed != nil {
+			contenders = append(contenders, c)
 		}
-		filtered := make([]matrixCohortCandidate, 0, len(contenders))
-		for _, c := range contenders {
-			if *c.passed >= maxPassed-pol.QualityTieTolerance {
-				filtered = append(filtered, c)
-			}
-		}
-		contenders = filtered
 	}
+	if len(contenders) < 2 {
+		return matrixCohortCandidate{}, matrixCohortCandidate{}, false
+	}
+	maxPassed := *contenders[0].passed
+	for _, c := range contenders[1:] {
+		maxPassed = max(maxPassed, *c.passed)
+	}
+	filtered := make([]matrixCohortCandidate, 0, len(contenders))
+	for _, c := range contenders {
+		if *c.passed >= maxPassed-pol.QualityTieTolerance {
+			filtered = append(filtered, c)
+		}
+	}
+	contenders = filtered
 	if len(contenders) < 2 {
 		return matrixCohortCandidate{}, matrixCohortCandidate{}, false
 	}

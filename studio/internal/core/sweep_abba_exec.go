@@ -216,34 +216,40 @@ func sweepEntryByIdx(rec SweepRecord, idx int, metric string) (sweepRankEntry, b
 	return sweepEntry(it, metric)
 }
 
-func applySweepTiebreakLiveProgress(rec SweepRecord, activeDetail *RunTaskDetail, at time.Time, out *SweepLiveProgress) {
+func applySweepTiebreakLiveProgress(rec SweepRecord, activeDetail *RunTaskDetail, at time.Time, out *SweepLiveProgress) (int, bool) {
 	tb := rec.Tiebreak
 	if out == nil || tb == nil || tb.State != SweepTiebreakRunning || tb.TotalBlocks <= 0 {
-		return
+		return 0, false
 	}
 	remBlocks := max(0, tb.TotalBlocks-tb.CompletedBlocks)
 	out.RemainingItems += remBlocks
+	var blockFrac float64
+	activated := false
+	if out.ActiveItem == nil && tb.ActiveItemIndex != nil {
+		prog := &SweepItemLiveProgress{
+			ItemIndex: *tb.ActiveItemIndex, Stage: cmp.Or(tb.Stage, SweepStageTiebreakABBA),
+			TaskID: strings.TrimSpace(tb.ActiveTaskID), RunID: strings.TrimSpace(tb.ActiveRunID),
+		}
+		if start, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(tb.StartedAt)); err == nil && !at.Before(start) {
+			prog.ElapsedMS = at.Sub(start).Milliseconds()
+		}
+		if activeDetail != nil && prog.TaskID != "" && activeDetail.Task.TaskId == prog.TaskID && activeDetail.Progress != nil {
+			prog.Phase = str(activeDetail.Progress.Phase)
+			prog.CompletedCases = activeDetail.Progress.Done
+			prog.TotalCases = cloneValPtr(activeDetail.Progress.Total)
+			prog.CanSkipCurrentCase = activeDetail.Progress.CanSkipCurrentCase
+			if prog.TotalCases != nil && *prog.TotalCases > 0 {
+				blockFrac = max(0, min(1, float64(prog.CompletedCases)/float64(*prog.TotalCases)))
+			}
+			est := EstimateRunTiming(activeDetail.Task, activeDetail.Progress, at)
+			prog.CurrentCaseID, prog.CurrentCaseStartedAt, prog.CurrentCaseElapsedMS, prog.EstimatedRemainingMS = est.CurrentCaseID, cloneValPtr(est.CurrentCaseStartedAt), est.CurrentCaseElapsedMS, est.EstimatedRemainingMS
+		}
+		out.ActiveItem = prog
+		activated = true
+	}
 	totalUnits := float64(out.TotalItems + tb.TotalBlocks)
 	if totalUnits > 0 {
-		out.OverallFraction = max(0, min(1, float64(out.FinishedItems+tb.CompletedBlocks)/totalUnits))
+		out.OverallFraction = max(0, min(1, (float64(out.FinishedItems+tb.CompletedBlocks)+blockFrac)/totalUnits))
 	}
-	if out.ActiveItem != nil || tb.ActiveItemIndex == nil {
-		return
-	}
-	prog := &SweepItemLiveProgress{
-		ItemIndex: *tb.ActiveItemIndex, Stage: cmp.Or(tb.Stage, SweepStageTiebreakABBA),
-		TaskID: strings.TrimSpace(tb.ActiveTaskID), RunID: strings.TrimSpace(tb.ActiveRunID),
-	}
-	if start, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(tb.StartedAt)); err == nil && !at.Before(start) {
-		prog.ElapsedMS = at.Sub(start).Milliseconds()
-	}
-	if activeDetail != nil && prog.TaskID != "" && activeDetail.Task.TaskId == prog.TaskID && activeDetail.Progress != nil {
-		prog.Phase = str(activeDetail.Progress.Phase)
-		prog.CompletedCases = activeDetail.Progress.Done
-		prog.TotalCases = cloneValPtr(activeDetail.Progress.Total)
-		prog.CanSkipCurrentCase = activeDetail.Progress.CanSkipCurrentCase
-		est := EstimateRunTiming(activeDetail.Task, activeDetail.Progress, at)
-		prog.CurrentCaseID, prog.CurrentCaseStartedAt, prog.CurrentCaseElapsedMS, prog.EstimatedRemainingMS = est.CurrentCaseID, cloneValPtr(est.CurrentCaseStartedAt), est.CurrentCaseElapsedMS, est.EstimatedRemainingMS
-	}
-	out.ActiveItem = prog
+	return remBlocks, activated
 }

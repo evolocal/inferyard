@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -63,25 +62,24 @@ func IsCloseTopTwo(a, b CloseWinnerCandidate, policy CloseWinnerPolicy) bool {
 	}
 	pol := NormalizeCloseWinnerPolicy(policy)
 	if strings.TrimSpace(a.ID) == "" || strings.TrimSpace(b.ID) == "" || a.ID == b.ID ||
+		a.Passed == nil || b.Passed == nil ||
 		a.Lossy != b.Lossy || a.ParamMismatch > 0 || b.ParamMismatch > 0 ||
 		a.NoiseStatus == NoisePaused || b.NoiseStatus == NoisePaused ||
 		!isFinite(a.SpeedTPS) || !isFinite(b.SpeedTPS) || a.SpeedTPS <= 0 || b.SpeedTPS <= 0 {
 		return false
 	}
-	if a.Passed != nil && b.Passed != nil {
-		diff := *a.Passed - *b.Passed
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff > pol.QualityTieTolerance {
-			return false
-		}
+	diff := *a.Passed - *b.Passed
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > pol.QualityTieTolerance {
+		return false
 	}
 	return SpeedWithinNoiseBand(a.SpeedTPS, b.SpeedTPS, pol.NoiseBandPct)
 }
 
 type ABBATiebreakBlockSpec struct {
-	Index                   int
+	Index                    int
 	Block, Side, CandidateID string
 }
 
@@ -185,6 +183,7 @@ func RunABBATiebreak(ctx context.Context, req ABBATiebreakRequest) (ABBATiebreak
 	if !refBaseline.Available {
 		refBaseline = sample()
 	}
+	firstBlockStart := refBaseline
 	if !pol.Washout.Disabled {
 		if req.OnEvent != nil {
 			req.OnEvent("washout", specs[0].Block, specs[0].CandidateID)
@@ -195,7 +194,10 @@ func RunABBATiebreak(ctx context.Context, req ABBATiebreakRequest) (ABBATiebreak
 		}
 		transitions = append(transitions, preTr)
 		if preEnd.Available {
-			refBaseline = preEnd
+			firstBlockStart = preEnd
+			if preTr.Status != WashoutStatusTimedOut {
+				refBaseline = preEnd
+			}
 		}
 	}
 
@@ -204,7 +206,7 @@ func RunABBATiebreak(ctx context.Context, req ABBATiebreakRequest) (ABBATiebreak
 	observations, blocks := make([]ABBATiebreakBlockObservation, len(specs)), make([]ABBATiebreakBlock, len(specs))
 
 	for i, sp := range specs {
-		startR := refBaseline
+		startR := firstBlockStart
 		if i > 0 {
 			if pol.Washout.Disabled {
 				startR = sample()
@@ -233,6 +235,9 @@ func RunABBATiebreak(ctx context.Context, req ABBATiebreakRequest) (ABBATiebreak
 		var deltaRef *float64
 		freqDrop := FreqDropPct(endR, startR)
 		if i > 0 {
+			deltaRef = ThermalDeltaC(startR, refBaseline)
+			freqDrop = maxOptFloat(maxOptFloat(FreqDropPct(startR, refBaseline), FreqDropPct(endR, refBaseline)), freqDrop)
+		} else if refBaseline.Available && startR.Available {
 			deltaRef = ThermalDeltaC(startR, refBaseline)
 			freqDrop = maxOptFloat(maxOptFloat(FreqDropPct(startR, refBaseline), FreqDropPct(endR, refBaseline)), freqDrop)
 		}
@@ -268,233 +273,4 @@ func RunABBATiebreak(ctx context.Context, req ABBATiebreakRequest) (ABBATiebreak
 	res := EvaluateABBATiebreak(req, pol, observations, blocks, washoutSummary)
 	res.StartedAt, res.FinishedAt = startedUTC, clk.Now().UTC().Format(time.RFC3339Nano)
 	return res, nil
-}
-
-func EvaluateABBATiebreak(
-	req ABBATiebreakRequest,
-	pol CloseWinnerPolicy,
-	observations []ABBATiebreakBlockObservation,
-	blocks []ABBATiebreakBlock,
-	washoutSummary *ABBAWashoutSummary,
-) ABBATiebreakResult {
-	pol = NormalizeCloseWinnerPolicy(pol)
-	var initDelta *float64
-	if isFinitePtr(req.InitialSpeedA) && isFinitePtr(req.InitialSpeedB) && *req.InitialSpeedA > 0 {
-		if d := (*req.InitialSpeedB - *req.InitialSpeedA) / *req.InitialSpeedA * 100.0; isFinite(d) {
-			initDelta = floatPtr(d)
-		}
-	}
-	noise := combineTiebreakNoise(observations, washoutSummary)
-	paramMismatches := 0
-	for _, obs := range observations {
-		paramMismatches += max(obs.ParamMismatch, 0)
-	}
-	a1, b1, b2, a2 := tiebreakBlockSpeeds(observations)
-	deltasBOverA, deltasAOverB := tiebreakPairedDeltas(observations)
-	evalBOverA := EvaluateABBA(ABBASeries{
-		Base1: a1, Cand: append(slices.Clone(b1), b2...), Base2: a2, HigherIsBetter: true,
-		PairedDeltas: deltasBOverA, DriftTolP10: pol.DriftTolP10, NoiseBandPct: pol.NoiseBandPct,
-		NoiseStatus: noise.Status, Washout: washoutSummary,
-	})
-	evalAOverB := EvaluateABBA(ABBASeries{
-		Base1: b1, Cand: append(slices.Clone(a1), a2...), Base2: b2, HigherIsBetter: true,
-		PairedDeltas: deltasAOverB, DriftTolP10: pol.DriftTolP10, NoiseBandPct: pol.NoiseBandPct,
-		NoiseStatus: noise.Status, Washout: washoutSummary,
-	})
-	aPassedMed, bPassedMed, flips := tiebreakQualitySummary(observations)
-
-	out := ABBATiebreakResult{
-		CandidateAID: req.CandidateAID, CandidateBID: req.CandidateBID, SpeedMetric: req.SpeedMetric,
-		InitialDeltaPct: initDelta, NoiseBandPct: pol.NoiseBandPct,
-		Noise: noise, PairedFlips: flips, ABBA: evalBOverA, Blocks: blocks,
-	}
-	if paramMismatches > 0 || noise.Status == NoisePaused {
-		var reasons []string
-		if paramMismatches > 0 {
-			reasons = append(reasons, "startup_parameter_mismatch")
-		}
-		if noise.Status == NoisePaused {
-			reasons = append(reasons, "noise_paused")
-		}
-		out.Status, out.Verdict, out.Reasons = TiebreakStatusBlocked, VerdictBlocked, sortedUniqueStrings(reasons)
-		return out
-	}
-	confirm := func(side, id string, flipped bool, baseReasons []string) ABBATiebreakResult {
-		reasons := slices.Clone(baseReasons)
-		if flips != nil && flips.NewFail > 0 {
-			reasons = append(reasons, "has_quality_flips")
-		}
-		out.Status, out.WinnerSide, out.WinnerID, out.Flipped = TiebreakStatusConfirmed, side, id, flipped
-		out.Verdict, out.Reasons = VerdictPassed, sortedUniqueStrings(reasons)
-		return out
-	}
-	if aPassedMed != nil && bPassedMed != nil {
-		tol := float64(pol.QualityTieTolerance)
-		if *bPassedMed > *aPassedMed+tol {
-			return confirm("b", req.CandidateBID, true, []string{"abba_quality_win"})
-		}
-		if *aPassedMed > *bPassedMed+tol {
-			return confirm("a", req.CandidateAID, false, []string{"abba_quality_win"})
-		}
-	}
-	if evalBOverA.Verdict == VerdictPassed {
-		return confirm("b", req.CandidateBID, true, evalBOverA.Reasons)
-	}
-	if evalAOverB.Verdict == VerdictPassed && evalBOverA.Stable {
-		return confirm("a", req.CandidateAID, false, evalAOverB.Reasons)
-	}
-	var reasons []string
-	appendNonReg := func(src []string) {
-		for _, r := range src {
-			if r != "performance_regression" {
-				reasons = append(reasons, r)
-			}
-		}
-	}
-	if evalBOverA.Verdict == VerdictFailed {
-		appendNonReg(evalAOverB.Reasons)
-		appendNonReg(evalBOverA.Reasons)
-		if len(reasons) == 0 {
-			reasons = append(reasons, "not_robust_win")
-		}
-	} else {
-		appendNonReg(evalBOverA.Reasons)
-	}
-	if evalBOverA.DriftP10 != nil && !evalBOverA.Stable {
-		reasons = append(reasons, "baseline_drift")
-	}
-	if flips != nil && flips.NewFail > 0 {
-		reasons = append(reasons, "has_quality_flips")
-	}
-	out.Status, out.Verdict, out.Reasons = TiebreakStatusInconclusive, VerdictLeaning, sortedUniqueStrings(reasons)
-	return out
-}
-
-func cloneInt64Ptr(v *int64) *int64 {
-	if v == nil {
-		return nil
-	}
-	c := *v
-	return &c
-}
-
-func combineTiebreakNoise(obs []ABBATiebreakBlockObservation, washout *ABBAWashoutSummary) NoiseAssessment {
-	statuses := make([]string, 0, len(obs)+1)
-	var pausedReasons, noisyReasons []string
-	for _, o := range obs {
-		st := strings.TrimSpace(o.NoiseStatus)
-		statuses = append(statuses, st)
-		if st == NoisePaused {
-			pausedReasons = append(pausedReasons, o.NoiseReasons...)
-		} else if st == NoiseNoisy {
-			noisyReasons = append(noisyReasons, o.NoiseReasons...)
-		}
-	}
-	if washout != nil && washout.ThermalThrottled {
-		statuses = append(statuses, NoiseNoisy)
-		noisyReasons = append(noisyReasons, "thermal_throttled")
-	}
-	switch CombineNoiseStatus(statuses...) {
-	case NoisePaused:
-		return NoiseAssessment{Status: NoisePaused, Reasons: sortedUniqueStrings(pausedReasons)}
-	case NoiseNoisy:
-		return NoiseAssessment{Status: NoiseNoisy, Reasons: sortedUniqueStrings(noisyReasons)}
-	default:
-		return NoiseAssessment{Status: NoiseClean}
-	}
-}
-
-func tiebreakBlockSpeeds(obs []ABBATiebreakBlockObservation) (a1, b1, b2, a2 []float64) {
-	pickPos := func(idx int) []float64 {
-		if idx < len(obs) && isFinitePtr(obs[idx].SpeedTPS) && *obs[idx].SpeedTPS > 0 {
-			return []float64{*obs[idx].SpeedTPS}
-		}
-		return nil
-	}
-	return pickPos(0), pickPos(1), pickPos(2), pickPos(3)
-}
-
-func tiebreakPairedDeltas(obs []ABBATiebreakBlockObservation) (bOverA, aOverB []float64) {
-	if len(obs) < 4 {
-		return nil, nil
-	}
-	pairs := [][2]int{{0, 1}, {3, 2}}
-	addPair := func(aVal, bVal float64) {
-		if isFinite(aVal) && isFinite(bVal) && aVal > 0 && bVal > 0 {
-			bOverA = append(bOverA, (bVal-aVal)/aVal)
-			aOverB = append(aOverB, (aVal-bVal)/bVal)
-		}
-	}
-	anyPerCase := false
-	for _, pair := range pairs {
-		am, bm := obs[pair[0]].CaseSpeeds, obs[pair[1]].CaseSpeeds
-		if len(am) == 0 || len(bm) == 0 {
-			continue
-		}
-		keys := make([]string, 0, len(am))
-		for k := range am {
-			if _, ok := bm[k]; ok {
-				keys = append(keys, k)
-			}
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			anyPerCase = true
-			addPair(am[k], bm[k])
-		}
-	}
-	if !anyPerCase {
-		for _, pair := range pairs {
-			if isFinitePtr(obs[pair[0]].SpeedTPS) && isFinitePtr(obs[pair[1]].SpeedTPS) {
-				addPair(*obs[pair[0]].SpeedTPS, *obs[pair[1]].SpeedTPS)
-			}
-		}
-	}
-	return bOverA, aOverB
-}
-
-func tiebreakQualitySummary(obs []ABBATiebreakBlockObservation) (aMed, bMed *float64, flips *PairedFlips) {
-	if len(obs) < 4 {
-		return nil, nil, nil
-	}
-	var aVals, bVals []float64
-	collectPassed := func(dst *[]float64, idxs ...int) {
-		for _, idx := range idxs {
-			if obs[idx].Passed != nil {
-				*dst = append(*dst, float64(*obs[idx].Passed))
-			}
-		}
-	}
-	collectPassed(&aVals, 0, 3)
-	collectPassed(&bVals, 1, 2)
-	if len(aVals) > 0 {
-		aMed = floatPtr(Percentile(aVals, 0.50))
-	}
-	if len(bVals) > 0 {
-		bMed = floatPtr(Percentile(bVals, 0.50))
-	}
-	majority := func(idxs ...int) map[string]string {
-		pass, seen := map[string]int{}, map[string]int{}
-		for _, idx := range idxs {
-			for cid, q := range obs[idx].CaseQualities {
-				seen[cid]++
-				if strings.EqualFold(strings.TrimSpace(q), "pass") {
-					pass[cid]++
-				}
-			}
-		}
-		if len(seen) == 0 {
-			return nil
-		}
-		out := make(map[string]string, len(seen))
-		for cid, n := range seen {
-			if pass[cid]*2 > n {
-				out[cid] = "pass"
-			} else {
-				out[cid] = "fail"
-			}
-		}
-		return out
-	}
-	return aMed, bMed, ComputePairedFlips(majority(0, 3), majority(1, 2))
 }
