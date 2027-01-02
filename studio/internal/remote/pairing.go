@@ -309,7 +309,7 @@ func (h *hub) handlePairingWithRoute(conn *tls.Conn, reader *bufio.Reader, route
 	h.pairRequests[requestID] = pending
 	h.mu.Unlock()
 	h.events.emit(HubEvent{Type: HubEventPairingRequested, Pairing: &request})
-	_ = conn.SetDeadline(session.ExpiresAt)
+	_ = conn.SetDeadline(time.Time{})
 	go func() {
 		defer close(pending.disconnected)
 		for buf := [1]byte{}; ; {
@@ -329,33 +329,22 @@ func (h *hub) handlePairingWithRoute(conn *tls.Conn, reader *bufio.Reader, route
 			h.resolvePairingErrors([]*pendingPairing{pending}, ErrPairingExpired, "peer_disconnected")
 		}
 	}()
+	expireTimer := time.NewTimer(max(time.Until(session.ExpiresAt), 0))
+	defer expireTimer.Stop()
 	select {
 	case result := <-pending.result:
-		_ = conn.SetWriteDeadline(time.Now().Add(peerWriteTimeout))
-		if result.err != nil {
-			dec := result.decision
-			if dec == "" {
-				dec = PairingReject
-			}
-			_ = writeJSONLine(conn, map[string]any{"ok": false, "decision": dec, "error": pairingWireErrorCode(result)})
-			return
-		}
-		issued := result.issued
-		tsAddrs, tsControlURL := h.activeTSNetAddresses()
-		respPayload := map[string]any{
-			"ok": true, "decision": PairingApprove, "node_id": issued.NodeID, "ca_cert_pem": string(issued.CAPEM),
-			"client_cert_pem": string(issued.CertPEM), "client_key_pem": string(issued.KeyPEM),
-			"hub_addrs": h.candidateAddresses(listenerPort(h.Addr())), "hub_sni": h.ca.hubSNI(),
-			"cert_serial": issued.Serial, "cert_fingerprint": issued.Fingerprint,
-		}
-		if len(tsAddrs) > 0 {
-			respPayload["tsnet"] = TSNetRouteConfig{
-				Enabled:    true,
-				HubAddrs:   tsAddrs,
-				ControlURL: tsControlURL,
+		h.writePairingResult(conn, result)
+	case <-expireTimer.C:
+		if result, expired := h.expirePendingPairing(requestID, pending); expired {
+			h.writePairingResult(conn, result)
+		} else {
+			select {
+			case result := <-pending.result:
+				h.writePairingResult(conn, result)
+			case <-pending.disconnected:
+			case <-h.context().Done():
 			}
 		}
-		_ = writeJSONLine(conn, respPayload)
 	case <-pending.disconnected:
 	case <-h.context().Done():
 	}

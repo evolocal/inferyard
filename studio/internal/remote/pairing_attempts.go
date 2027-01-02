@@ -193,3 +193,48 @@ func pairingWireErrorCode(result pairingResult) string {
 	}
 	return pairingResultErrorCode(result.err, "")
 }
+
+func (h *hub) writePairingResult(conn *tls.Conn, result pairingResult) {
+	_ = conn.SetWriteDeadline(time.Now().Add(peerWriteTimeout))
+	if result.err != nil {
+		dec := result.decision
+		if dec == "" {
+			dec = PairingReject
+		}
+		_ = writeJSONLine(conn, map[string]any{"ok": false, "decision": dec, "error": pairingWireErrorCode(result)})
+		return
+	}
+	issued := result.issued
+	tsAddrs, tsControlURL := h.activeTSNetAddresses()
+	respPayload := map[string]any{
+		"ok": true, "decision": PairingApprove, "node_id": issued.NodeID, "ca_cert_pem": string(issued.CAPEM),
+		"client_cert_pem": string(issued.CertPEM), "client_key_pem": string(issued.KeyPEM),
+		"hub_addrs": h.candidateAddresses(listenerPort(h.Addr())), "hub_sni": h.ca.hubSNI(),
+		"cert_serial": issued.Serial, "cert_fingerprint": issued.Fingerprint,
+	}
+	if len(tsAddrs) > 0 {
+		respPayload["tsnet"] = TSNetRouteConfig{
+			Enabled:    true,
+			HubAddrs:   tsAddrs,
+			ControlURL: tsControlURL,
+		}
+	}
+	_ = writeJSONLine(conn, respPayload)
+}
+
+func (h *hub) expirePendingPairing(requestID string, pending *pendingPairing) (pairingResult, bool) {
+	h.mu.Lock()
+	current := h.pairRequests[requestID]
+	if current == pending {
+		delete(h.pairRequests, requestID)
+		if h.pairing != nil && !time.Now().Before(h.pairing.session.ExpiresAt) {
+			h.pairing = nil
+		}
+	}
+	h.mu.Unlock()
+	if current == pending {
+		h.resolvePairingErrors([]*pendingPairing{pending}, ErrPairingExpired, PairingErrorCodeExpired)
+		return pairingResult{decision: PairingReject, err: ErrPairingExpired, errorCode: PairingErrorCodeExpired}, true
+	}
+	return pairingResult{}, false
+}
