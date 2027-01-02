@@ -76,7 +76,7 @@ func TestStrataDefaultAndTunedLaunchConfigProjectionAndSanitization(t *testing.T
 	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lcDef := BuildLaunchConfigFromRunEngine("strata", nil, []string{"/opt/strata/serve/server.py", "--engine", "strata", "--config", defCfg, "--parallel", "2"}, defCfg, nil)
+	lcDef := BuildLaunchConfigFromRunEngineWithTuning("strata", nil, []string{"/opt/strata/serve/server.py", "--engine", "strata", "--config", defCfg, "--parallel", "2"}, defCfg, nil, nil)
 	if lcDef == nil {
 		t.Fatal("expected non-nil default strata launch config")
 	}
@@ -127,7 +127,7 @@ func TestStrataDefaultAndTunedLaunchConfigProjectionAndSanitization(t *testing.T
 	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lcTuned := BuildLaunchConfigFromRunEngine("strata", nil, []string{"/opt/strata/serve/server.py", "--engine", "strata", "--config", tunedCfg}, "", nil)
+	lcTuned := BuildLaunchConfigFromRunEngineWithTuning("strata", nil, []string{"/opt/strata/serve/server.py", "--engine", "strata", "--config", tunedCfg}, "", nil, nil)
 	if lcTuned == nil {
 		t.Fatal("expected non-nil tuned strata launch config")
 	}
@@ -183,7 +183,7 @@ func TestStrataDefaultAndTunedLaunchConfigProjectionAndSanitization(t *testing.T
 func TestLaunchDeepLinkRoundTripAndValidation(t *testing.T) {
 	ngl := 99
 	threads := 8
-	raw := BuildLaunchDeepLink(DeepLinkLaunchTarget{
+	raw := buildLaunchDeepLink(DeepLinkLaunchTarget{
 		ArtifactID:    "qwen3-8b-q4-k-m",
 		Title:         "Qwen3 8B",
 		Engine:        "strata",
@@ -391,7 +391,7 @@ func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 		t.Fatalf("unexpected store-projected splash launch_config: %+v", dbSub.LaunchConfig)
 	}
 
-	rawURL := BuildLaunchDeepLink(DeepLinkLaunchTarget{
+	rawURL := buildLaunchDeepLink(DeepLinkLaunchTarget{
 		ArtifactID: "qwen3-8b-q4-k-m", Engine: "splash", ContextSize: 16384,
 		ExtraArgs: []string{"--kv-format", "bf16", "--disable-ane"},
 		Tuning:    &LaunchTuning{Source: "splash_auto", AnswerClass: "placement", Mode: "quick"},
@@ -546,7 +546,7 @@ func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 				t.Fatalf("projected Threads = %v, want %d", sub.LaunchConfig.Threads, *tc.wantThreads)
 			}
 
-			rawURL := BuildLaunchDeepLink(DeepLinkLaunchTarget{
+			rawURL := buildLaunchDeepLink(DeepLinkLaunchTarget{
 				ArtifactID:  tc.artifactID,
 				Engine:      tc.engine,
 				ContextSize: ctx,

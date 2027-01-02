@@ -1,6 +1,7 @@
 package community
 
 import (
+	"strconv"
 	"strings"
 
 	"inferyard/internal/redaction"
@@ -8,6 +9,30 @@ import (
 )
 
 var (
+	modelPathFlags = map[string]bool{
+		"-m": true, "--model": true, "--model-path": true, "--model-dir": true, "--weights": true,
+	}
+	configPathFlags = map[string]bool{
+		"--config": true,
+	}
+	dropLocalPathFlags = map[string]bool{
+		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--mmproj": true, "--lora": true,
+		"--cache-dir": true, "--chat-template": true, "--chat-template-file": true,
+		"--serve-record": true, "-md": true, "--model-draft": true, "--draft-model": true, "--ple": true, "--ple-gguf": true,
+	}
+	portOrHostFlags = map[string]bool{
+		"--port": true, "-p": true, "--host": true, "-h": true,
+	}
+	ctxFlags = map[string]bool{
+		"-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
+		"--max-context": true, "--max-ctx": true,
+	}
+	gpuLayerFlags = map[string]bool{
+		"--n-gpu-layers": true, "-ngl": true, "--gpu-layers": true,
+	}
+	threadFlags = map[string]bool{
+		"--threads": true, "-t": true,
+	}
 	forbiddenLaunchCredentialFlags = map[string]bool{
 		"--api-key": true, "--api_key": true, "--api-key-file": true, "-k": true,
 		"--password": true, "--passwd": true, "--secret": true, "--token": true,
@@ -26,6 +51,32 @@ var (
 		"--max-tokens-per-request": true, "--max_tokens_per_request": true,
 	}
 )
+
+type launchTokenScanOptions struct {
+	commandTemplate    bool
+	maxTokens          int
+	enforceTokenBounds bool
+	keepNonPathWeights bool
+	extractContext     bool
+	extractGPULayers   bool
+	extractThreads     bool
+	extractConfigPath  bool
+	dropGPULayerFlags  bool
+	dropThreadFlags    bool
+	dropEngineFlag     bool
+}
+
+type launchTokenScanResult struct {
+	tokens      []string
+	contextSize *int64
+	gpuLayers   *int
+	threads     *int
+	configPath  string
+}
+
+func isValidLaunchToken(tok string) bool {
+	return tok != "" && len(tok) <= MaxLaunchTokenLen && !hasControlRunes(tok)
+}
 
 func isLaunchCredentialFlag(flagLower string) bool {
 	if forbiddenLaunchCredentialFlags[flagLower] {
@@ -55,53 +106,163 @@ func isLaunchCredentialToken(tok string) bool {
 	return false
 }
 
-func sanitizeLaunchStartupArgs(raw []string) []string {
-	if len(raw) == 0 {
-		return nil
+func appendCommandPathFlag(out, raw []string, idx *int, tok, key, val string, hasEq bool, placeholder string, maxTokens int) []string {
+	if hasEq {
+		if looksLikeLocalPath(val) {
+			return append(out, key+"="+placeholder)
+		}
+		return append(out, tok)
 	}
-	filtered := make([]string, 0, min(len(raw), MaxLaunchStartupArgs))
-	for i := 0; i < len(raw) && len(filtered) < MaxLaunchStartupArgs; i++ {
+	out = append(out, tok)
+	if *idx+1 < len(raw) && (maxTokens <= 0 || len(out) < maxTokens) {
+		*idx++
+		next := strings.TrimSpace(raw[*idx])
+		if looksLikeLocalPath(next) {
+			out = append(out, placeholder)
+		} else if isValidLaunchToken(next) {
+			out = append(out, next)
+		}
+	}
+	return out
+}
+
+func scanLaunchTokens(raw []string, opts launchTokenScanOptions) launchTokenScanResult {
+	var res launchTokenScanResult
+	if len(raw) == 0 {
+		return res
+	}
+	capHint := len(raw)
+	if opts.maxTokens > 0 {
+		capHint = min(capHint, opts.maxTokens)
+	}
+	out := make([]string, 0, capHint)
+	canEmit := func(n int) bool {
+		return opts.maxTokens <= 0 || len(out)+n <= opts.maxTokens
+	}
+	for i := 0; i < len(raw); i++ {
+		if opts.maxTokens > 0 && len(out) >= opts.maxTokens {
+			break
+		}
 		tok := strings.TrimSpace(raw[i])
-		if tok == "" || len(tok) > MaxLaunchTokenLen || hasControlRunes(tok) {
+		if tok == "" {
+			continue
+		}
+		if opts.enforceTokenBounds && !isValidLaunchToken(tok) {
+			continue
+		}
+		if opts.commandTemplate && i == 0 {
+			if bin := sanitizeBinaryToken(tok); bin != "" {
+				out = append(out, bin)
+			}
 			continue
 		}
 		key, val, hasEq := strings.Cut(tok, "=")
 		lowKey := strings.ToLower(key)
-		if isLaunchCredentialToken(tok) {
-			if !hasEq && isLaunchCredentialFlag(lowKey) && i+1 < len(raw) {
-				i++
-			}
-			continue
-		}
-		if lowKey == "--weights" {
+		nextVal := func() (string, bool) {
 			if hasEq {
-				if !looksLikeLocalPath(val) {
-					filtered = append(filtered, tok)
-				}
-				continue
+				return strings.TrimSpace(val), true
 			}
 			if i+1 < len(raw) {
-				next := strings.TrimSpace(raw[i+1])
 				i++
-				if next != "" && !looksLikeLocalPath(next) && !isLaunchCredentialToken(next) && len(next) <= MaxLaunchTokenLen && !hasControlRunes(next) && len(filtered)+2 <= MaxLaunchStartupArgs {
-					filtered = append(filtered, tok, next)
-				}
+				return strings.TrimSpace(raw[i]), true
 			}
-			continue
+			return "", false
 		}
-		if dropLocalPathFlags[lowKey] || portOrHostFlags[lowKey] || ctxFlags[lowKey] || modelPathFlags[lowKey] || configPathFlags[lowKey] {
+		skipFlagValue := func() {
 			if !hasEq && i+1 < len(raw) {
 				i++
 			}
+		}
+
+		if isLaunchCredentialToken(tok) {
+			if !hasEq && isLaunchCredentialFlag(lowKey) {
+				skipFlagValue()
+			}
 			continue
 		}
-		if isServerPyScriptToken(tok) || looksLikeLocalPath(tok) || (hasEq && looksLikeLocalPath(val)) {
+		if dropLocalPathFlags[lowKey] || portOrHostFlags[lowKey] {
+			skipFlagValue()
 			continue
 		}
-		filtered = append(filtered, tok)
+		if opts.commandTemplate {
+			if configPathFlags[lowKey] || modelPathFlags[lowKey] {
+				placeholder := "<model>"
+				if configPathFlags[lowKey] {
+					placeholder = "<config>"
+				}
+				out = appendCommandPathFlag(out, raw, &i, tok, key, val, hasEq, placeholder, opts.maxTokens)
+				continue
+			}
+			if isServerPyScriptToken(tok) {
+				out = append(out, "serve/server.py")
+				continue
+			}
+			if hasEq && looksLikeLocalPath(val) {
+				continue
+			}
+			if looksLikeLocalPath(tok) {
+				out = append(out, "<model>")
+				continue
+			}
+			out = append(out, tok)
+			continue
+		}
+
+		switch {
+		case configPathFlags[lowKey]:
+			if vStr, ok := nextVal(); ok && opts.extractConfigPath && res.configPath == "" && vStr != "<config>" {
+				res.configPath = vStr
+			}
+		case opts.dropEngineFlag && lowKey == "--engine":
+			skipFlagValue()
+		case ctxFlags[lowKey]:
+			if vStr, ok := nextVal(); ok && opts.extractContext && res.contextSize == nil {
+				if n, err := strconv.ParseInt(vStr, 10, 64); err == nil && n > 0 {
+					res.contextSize = &n
+				}
+			}
+		case gpuLayerFlags[lowKey] && (opts.extractGPULayers || opts.dropGPULayerFlags):
+			if vStr, ok := nextVal(); ok && opts.extractGPULayers {
+				if n, err := strconv.Atoi(vStr); err == nil {
+					res.gpuLayers = &n
+				}
+			}
+		case threadFlags[lowKey] && (opts.extractThreads || opts.dropThreadFlags):
+			if vStr, ok := nextVal(); ok && opts.extractThreads {
+				if n, err := strconv.Atoi(vStr); err == nil {
+					res.threads = &n
+				}
+			}
+		case opts.keepNonPathWeights && lowKey == "--weights":
+			if hasEq {
+				if isValidLaunchToken(tok) && strings.TrimSpace(val) != "" && !looksLikeLocalPath(val) {
+					out = append(out, tok)
+				}
+			} else if vStr, ok := nextVal(); ok {
+				if isValidLaunchToken(vStr) && !looksLikeLocalPath(vStr) && !isLaunchCredentialToken(vStr) && canEmit(2) {
+					out = append(out, tok, vStr)
+				}
+			}
+		case modelPathFlags[lowKey]:
+			skipFlagValue()
+		default:
+			if isValidLaunchToken(tok) && !isServerPyScriptToken(tok) && !looksLikeLocalPath(tok) && !(hasEq && looksLikeLocalPath(val)) {
+				out = append(out, tok)
+			}
+		}
 	}
-	if len(filtered) == 0 {
-		return nil
+	if len(out) > 0 {
+		res.tokens = out
 	}
-	return filtered
+	return res
+}
+
+func sanitizeLaunchStartupArgs(raw []string, stripGPULayers, stripThreads bool) []string {
+	return scanLaunchTokens(raw, launchTokenScanOptions{
+		maxTokens:          MaxLaunchStartupArgs,
+		enforceTokenBounds: true,
+		keepNonPathWeights: true,
+		dropGPULayerFlags:  stripGPULayers,
+		dropThreadFlags:    stripThreads,
+	}).tokens
 }

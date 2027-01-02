@@ -191,9 +191,9 @@ func TestLaunchConfigCredentialTokenFlagsDeepLinkMemoryOverrideAndScalarSafety(t
 			"fast":   true,
 		},
 	}
-	raw := BuildLaunchDeepLink(target)
+	raw := buildLaunchDeepLink(target)
 	if !strings.Contains(raw, "memory_override=1") {
-		t.Fatalf("BuildLaunchDeepLink missing memory_override=1: %q", raw)
+		t.Fatalf("buildLaunchDeepLink missing memory_override=1: %q", raw)
 	}
 	parsed, err := ParseLaunchDeepLink(raw)
 	if err != nil {
@@ -202,8 +202,12 @@ func TestLaunchConfigCredentialTokenFlagsDeepLinkMemoryOverrideAndScalarSafety(t
 	if !parsed.MemoryOverride {
 		t.Fatal("expected parsed.MemoryOverride=true")
 	}
-	if cfg := parsed.LaunchConfig(); cfg == nil || !cfg.MemoryOverride {
-		t.Fatalf("expected LaunchConfig().MemoryOverride=true, got %+v", cfg)
+	if cfg := SanitizeLaunchConfig(&LaunchConfig{
+		ContextSize:    &parsed.ContextSize,
+		MemoryOverride: parsed.MemoryOverride,
+		RequestParams:  parsed.RequestParams,
+	}); cfg == nil || !cfg.MemoryOverride || cfg.ContextSize == nil || *cfg.ContextSize != 16384 {
+		t.Fatalf("expected sanitized LaunchConfig.MemoryOverride=true and ContextSize=16384, got %+v", cfg)
 	}
 	if parsed.RequestParams["code"] != "007" || parsed.RequestParams["flag"] != "true" || parsed.RequestParams["numstr"] != "42" || parsed.RequestParams["lit"] != "str:hello" {
 		t.Fatalf("destructive coercion occurred in RequestParams: %#v", parsed.RequestParams)

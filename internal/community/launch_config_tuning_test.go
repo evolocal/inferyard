@@ -37,7 +37,7 @@ func TestStrataTuningExtendedFieldsProjectionAndCompat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	lc := BuildLaunchConfigFromRunEngine("strata", nil, []string{"/opt/strata/serve/server.py", "--engine", "strata", "--config", tunedCfg}, tunedCfg, nil)
+	lc := BuildLaunchConfigFromRunEngineWithTuning("strata", nil, []string{"/opt/strata/serve/server.py", "--engine", "strata", "--config", tunedCfg}, tunedCfg, nil, nil)
 	if lc == nil || lc.Tuning == nil {
 		t.Fatalf("expected LaunchConfig with Tuning, got %+v", lc)
 	}
@@ -67,7 +67,7 @@ func TestStrataTuningExtendedFieldsProjectionAndCompat(t *testing.T) {
 	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lcCompat := BuildLaunchConfigFromRunEngine("strata", nil, []string{"/opt/strata/serve/server.py", "--engine", "strata", "--config", compatCfg}, compatCfg, nil)
+	lcCompat := BuildLaunchConfigFromRunEngineWithTuning("strata", nil, []string{"/opt/strata/serve/server.py", "--engine", "strata", "--config", compatCfg}, compatCfg, nil, nil)
 	if lcCompat == nil || lcCompat.Tuning == nil || lcCompat.Tuning.BaseTPS == nil || *lcCompat.Tuning.BaseTPS != 45.25 || lcCompat.Tuning.TunedTPS == nil || *lcCompat.Tuning.TunedTPS != 55.5 {
 		t.Fatalf("compat base_tps/tuned_tps failed: %+v", lcCompat)
 	}
