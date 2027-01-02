@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 from email.utils import parsedate_to_datetime
-import hashlib
 import json
 import os
 import re
@@ -19,9 +18,7 @@ from urllib import error as url_error, parse as url_parse, request as url_reques
 
 BYTES_PER_GB = 1_000_000_000
 DEFAULT_SOFT_LIMIT_GB, DEFAULT_HARD_LIMIT_GB, DEFAULT_KEEP_RELEASES = 7.5, 9.0, 1
-DEFAULT_RELEASE_RESERVE_GB, DEFAULT_STAGING_RESERVE_GB, DEFAULT_ENGINE_SYNC_RESERVE_GB = 1.2, 0.25, 0.25
-MUTABLE_CACHE_MAX_AGE_SECONDS, DEFAULT_CACHE_SAFETY_WINDOW_SECONDS = 300, 360
-DEFAULT_PUBLIC_MANIFEST_URL = "https://updates.evolocal.ai/latest.json"
+DEFAULT_RELEASE_RESERVE_GB = 1.2
 STATUS_OK, STATUS_WARN, STATUS_BLOCKED = "OK", "WARN", "BLOCKED"
 SOURCE_CLOUDFLARE_API, SOURCE_S3_LIST_BUCKETS = "cloudflare_api", "s3_list_buckets"
 SOURCE_CLOUDFLARE_API_RECONCILED = "cloudflare_api+s3_bucket_reconcile"
@@ -29,14 +26,11 @@ CLOUDFLARE_API_BASE, _USER_AGENT = "https://api.cloudflare.com/client/v4", "infe
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _RELEASE_KEY_RE = re.compile(r"^releases/(v(\d+)\.(\d+)\.(\d+))/.+$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _NOT_FOUND_MARKERS = ("404", "nosuchkey", "not found", "does not exist")
 
 type Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
 type ApiFetcher = Callable[[str, str], dict[str, JsonData]]
-type PublicJsonFetcher = Callable[[str], dict[str, JsonData]]
-type PublicBytesFetcher = Callable[[str], bytes]
 
 class AccountBudgetError(RuntimeError):
     """Raised when account-wide R2 storage auditing or cleanup fails closed."""
@@ -97,26 +91,6 @@ def nonneg_gb_to_bytes(gb: float, label: str = "reserve_gb") -> int:
         raise ValueError(f"{label} must be >= 0 (got {gb!r})")
     return 0 if gb == 0 else int(round(gb * BYTES_PER_GB))
 
-def effective_account_reserve_bytes(*, existing_staging_bytes: int = 0, staging_reserve_bytes: int = 0, engine_reserve_bytes: int = 0) -> int:
-    if existing_staging_bytes < 0 or staging_reserve_bytes < 0 or engine_reserve_bytes < 0:
-        raise ValueError("reserve and staging byte counts must be non-negative")
-    return max(0, staging_reserve_bytes - existing_staging_bytes) + engine_reserve_bytes
-
-def _default_public_bytes_fetcher(url: str) -> bytes:
-    clean = validate_endpoint_url(url)
-    try:
-        with url_request.urlopen(url_request.Request(clean, method="GET", headers={"User-Agent": _USER_AGENT}), timeout=15) as resp:
-            return resp.read()
-    except url_error.HTTPError as exc:
-        code = int(exc.code)
-        exc.close()
-        raise AccountBudgetError(f"public artifact HTTP {code} for {clean}") from exc
-    except (url_error.URLError, TimeoutError, OSError) as exc:
-        raise AccountBudgetError(f"public artifact request failed for {clean}: {exc}") from exc
-
-def _default_public_json_fetcher(url: str) -> dict[str, JsonData]:
-    return _load_json_dict(_default_public_bytes_fetcher(url).decode("utf-8"), f"public manifest ({url})")
-
 def parse_utc_timestamp(raw: JsonData | datetime) -> datetime | None:
     if isinstance(raw, datetime):
         return raw.astimezone(timezone.utc) if raw.tzinfo is not None else None
@@ -130,14 +104,6 @@ def parse_utc_timestamp(raw: JsonData | datetime) -> datetime | None:
         except (TypeError, ValueError):
             return None
     return dt.astimezone(timezone.utc) if dt.tzinfo is not None else None
-
-def cache_safety_window_remaining_seconds(verified_at: datetime | str | None, *, safety_window_seconds: int, now: datetime | None = None) -> float:
-    if safety_window_seconds <= 0:
-        return 0.0
-    if (verified_dt := parse_utc_timestamp(verified_at)) is None:
-        return float(safety_window_seconds)
-    elapsed = ((now or datetime.now(timezone.utc)).astimezone(timezone.utc) - verified_dt).total_seconds()
-    return float(safety_window_seconds) if elapsed < 0 else max(0.0, float(safety_window_seconds) - elapsed)
 
 def format_gb(byte_count: int) -> str:
     return f"{byte_count / BYTES_PER_GB:.3f} GB"
@@ -420,70 +386,30 @@ def delete_s3_keys(
 
 def prune_old_releases(
     bucket: str, endpoint_url: str, *, keep_releases: int = DEFAULT_KEEP_RELEASES, keep_tags: Sequence[str] = (),
-    dry_run: bool = False, runner: Runner = _default_runner, safety_window_seconds: int = 0,
-    expected_tag: str | None = None, verified_at: datetime | str | None = None,
-    expected_checksums_sha256: str | None = None, require_public_latest: bool = False,
-    public_manifest_url: str = DEFAULT_PUBLIC_MANIFEST_URL, now: datetime | None = None,
-    public_fetcher: PublicJsonFetcher = _default_public_json_fetcher, checksums_fetcher: PublicBytesFetcher = _default_public_bytes_fetcher,
+    dry_run: bool = False, runner: Runner = _default_runner,
 ) -> tuple[ReleasePrunePlan, int]:
-    if safety_window_seconds < 0:
-        raise ValueError(f"safety_window_seconds must be >= 0 (got {safety_window_seconds})")
-    want_tag = expected_tag.strip() if isinstance(expected_tag, str) and expected_tag.strip() else None
-    want_sha = expected_checksums_sha256.strip().lower() if isinstance(expected_checksums_sha256, str) and expected_checksums_sha256.strip() else None
-    if want_sha is not None and _SHA256_RE.fullmatch(want_sha) is None:
-        raise ValueError(f"invalid expected_checksums_sha256: {expected_checksums_sha256!r}")
     clean_bucket, clean_ep = validate_bucket(bucket), validate_endpoint_url(endpoint_url)
-    latest_doc = read_s3_json_object(clean_bucket, clean_ep, "latest.json", runner=runner)
-    raw_latest = latest_doc.get("tag_name") if isinstance(latest_doc, dict) else None
-    latest = raw_latest.strip() if isinstance(raw_latest, str) and raw_latest.strip() else None
-    if want_tag is not None and latest != want_tag:
-        raise AccountBudgetError(f"refusing release prune: R2 latest.json ({latest!r}) does not match verified target {want_tag!r}")
-    if require_public_latest:
-        raw_pub = public_fetcher(public_manifest_url).get("tag_name")
-        pub_tag = raw_pub.strip() if isinstance(raw_pub, str) and raw_pub.strip() else None
-        if not latest or pub_tag != latest or (want_tag is not None and pub_tag != want_tag):
-            raise AccountBudgetError(f"refusing release prune before public CDN converges: target={want_tag!r} r2={latest!r} public={pub_tag!r}")
-    if want_sha is not None:
-        if not (target := want_tag or latest):
-            raise AccountBudgetError("refusing release prune: cannot verify SHA256SUMS without active release tag")
-        p = url_parse.urlsplit(public_manifest_url)
-        base = url_parse.urlunsplit((p.scheme, p.netloc, p.path.rsplit("/", 1)[0] if "/" in p.path else "", "", "")).rstrip("/")
-        if (actual_sha := hashlib.sha256(checksums_fetcher(f"{base}/releases/{target}/SHA256SUMS")).hexdigest()) != want_sha:
-            raise AccountBudgetError(f"refusing release prune: public SHA256SUMS digest mismatch for {target} (expected={want_sha}, actual={actual_sha})")
-    rem = cache_safety_window_remaining_seconds(verified_at, safety_window_seconds=safety_window_seconds, now=now) if safety_window_seconds > 0 else 0.0
-    if rem > 0 and want_tag is not None:
-        raise AccountBudgetError(f"refusing release prune: cache safety window for {want_tag} still has {rem:.1f}s remaining")
+    latest = fetch_latest_release_tag(clean_bucket, clean_ep, runner=runner)
     active = [*keep_tags, latest] if latest and latest not in keep_tags else list(keep_tags)
     objs = list_bucket_objects(clean_bucket, clean_ep, prefix="releases/", runner=runner)
-    plan = plan_release_prune(bucket=clean_bucket, objects=objs, keep_releases=max(keep_releases, 2) if rem > 0 else keep_releases, keep_tags=active)
+    plan = plan_release_prune(bucket=clean_bucket, objects=objs, keep_releases=keep_releases, keep_tags=active)
     return plan, delete_s3_keys(clean_bucket, clean_ep, plan.objects_to_delete, dry_run=dry_run, runner=runner)
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    for flag in ("--account-id", "--endpoint-url", "--prune-releases-bucket", "--expected-tag", "--verified-at", "--expected-checksums-sha256"):
+    for flag in ("--account-id", "--endpoint-url"):
         p.add_argument(flag, default=None)
     for flag, default in (("--soft-gb", DEFAULT_SOFT_LIMIT_GB), ("--hard-gb", DEFAULT_HARD_LIMIT_GB), ("--reserve-gb", 0.0)):
         p.add_argument(flag, type=float, default=default)
-    for flag, default in (("--delta-bytes", 0), ("--keep-releases", DEFAULT_KEEP_RELEASES), ("--safety-window-seconds", 0)):
-        p.add_argument(flag, type=int, default=default)
+    p.add_argument("--delta-bytes", type=int, default=0)
     p.add_argument("--summary-json", type=Path, default=None)
-    p.add_argument("--keep-tag", action="append", default=[])
-    p.add_argument("--public-manifest-url", default=DEFAULT_PUBLIC_MANIFEST_URL)
-    for flag in ("--require-public-latest", "--dry-run"):
-        p.add_argument(flag, action="store_true")
     args = p.parse_args(argv)
     try:
-        ep, reserve_b = (args.endpoint_url or os.environ.get("R2_ENDPOINT_URL", "")).strip(), nonneg_gb_to_bytes(args.reserve_gb, "reserve_gb")
-        if args.prune_releases_bucket:
-            plan, freed = prune_old_releases(
-                args.prune_releases_bucket, ep, keep_releases=args.keep_releases, keep_tags=args.keep_tag, dry_run=args.dry_run,
-                safety_window_seconds=args.safety_window_seconds, expected_tag=args.expected_tag, verified_at=args.verified_at,
-                expected_checksums_sha256=args.expected_checksums_sha256, require_public_latest=args.require_public_latest, public_manifest_url=args.public_manifest_url,
-            )
-            print(f"Release prune ({plan.bucket}): kept={list(plan.kept_tags)}, pruned={list(plan.pruned_tags)}, freed={format_gb(freed)}")
-            _, verdict = measure_and_evaluate_budget(bucket=args.prune_releases_bucket, endpoint_url=ep, net_delta_bytes=args.delta_bytes, reserve_bytes=reserve_b, account_id=args.account_id, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb)
-        else:
-            verdict = evaluate_budget(measure_account_usage(account_id=args.account_id, endpoint_url=args.endpoint_url), net_delta_bytes=args.delta_bytes, reserve_bytes=reserve_b, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb)
+        reserve_b = nonneg_gb_to_bytes(args.reserve_gb, "reserve_gb")
+        verdict = evaluate_budget(
+            measure_account_usage(account_id=args.account_id, endpoint_url=args.endpoint_url),
+            net_delta_bytes=args.delta_bytes, reserve_bytes=reserve_b, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb,
+        )
     except (AccountBudgetError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
