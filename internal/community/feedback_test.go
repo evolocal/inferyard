@@ -275,7 +275,7 @@ func TestSubmitDeleteFeedbackAndFetchAttachment(t *testing.T) {
 	if err := DeleteMyFeedbackTicket(context.Background(), "uid-1", 42, srv.Client()); err != nil {
 		t.Fatalf("delete 42: %v", err)
 	}
-	if err := DeleteMyFeedbackTicket(context.Background(), "uid-1", 404, srv.Client()); !errors.Is(err, ErrFeedbackTicketNotFound) {
+	if err := DeleteMyFeedbackTicket(context.Background(), "uid-1", 404, srv.Client()); !errors.Is(err, ErrRecordNotFound) {
 		t.Fatalf("delete 404: %v", err)
 	}
 	for _, bad := range []string{"", "/leading.png", "uid-1/../secret.png", "a//b.png", `a\b.png`} {

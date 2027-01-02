@@ -466,12 +466,12 @@ func httpJSONWithHeaders(ctx context.Context, client *http.Client, method, endpo
 	return doHTTP(ctx, client, defaultCommunityHTTPClient, method, endpoint, headers, body, postgRESTMaxBodyBytes)
 }
 
-func doAuthedWithRefresh(ctx context.Context, expectedUserID string, client *http.Client, fn func(token string) (int, []byte, http.Header, error)) (int, []byte, http.Header, error) {
+func doAuthedWithRefresh(ctx context.Context, expectedUserID string, client *http.Client, fn func(creds *Credentials) (int, []byte, http.Header, error)) (int, []byte, http.Header, error) {
 	creds, err := loadCredentialsForUser(expectedUserID)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	status, raw, rh, err := fn(creds.AccessToken)
+	status, raw, rh, err := fn(creds)
 	if err != nil || status != http.StatusUnauthorized {
 		return status, raw, rh, err
 	}
@@ -479,15 +479,15 @@ func doAuthedWithRefresh(ctx context.Context, expectedUserID string, client *htt
 	if rErr != nil {
 		return 0, nil, nil, fmt.Errorf("%w: %v", ErrAuthExpired, rErr)
 	}
-	if expectedUserID != "" && refreshed.UserID != expectedUserID {
+	if wantUserID := cmp.Or(expectedUserID, creds.UserID); wantUserID != "" && refreshed.UserID != wantUserID {
 		return 0, nil, nil, ErrAccountChanged
 	}
-	return fn(refreshed.AccessToken)
+	return fn(refreshed)
 }
 
 func authedJSON(ctx context.Context, expectedUserID, method, endpoint, ua string, extra map[string]string, payload any, client *http.Client) (int, []byte, http.Header, error) {
-	return doAuthedWithRefresh(ctx, expectedUserID, client, func(token string) (int, []byte, http.Header, error) {
-		h := supabaseHeaders(token, ua, extra)
+	return doAuthedWithRefresh(ctx, expectedUserID, client, func(creds *Credentials) (int, []byte, http.Header, error) {
+		h := supabaseHeaders(creds.AccessToken, ua, extra)
 		if payload != nil {
 			h["Content-Type"] = "application/json"
 		}
@@ -648,7 +648,7 @@ func LogoutWithResult() (LogoutResult, error) {
 
 func exchangeAuthToken(ctx context.Context, client *http.Client, grantType string, body map[string]string) (Credentials, error) {
 	status, raw, _, err := httpJSONWithHeaders(ctx, client, http.MethodPost, SupabaseURL()+"/auth/v1/token?grant_type="+grantType,
-		map[string]string{"apikey": SupabasePublishableKey(), "Content-Type": "application/json"}, body)
+		supabaseHeaders("", "", map[string]string{"Content-Type": "application/json"}), body)
 	if err != nil || status != http.StatusOK {
 		return Credentials{}, fmt.Errorf("%s_failed: status=%d err=%v", grantType, status, err)
 	}
@@ -660,7 +660,7 @@ func exchangeAuthToken(ctx context.Context, client *http.Client, grantType strin
 		return Credentials{}, fmt.Errorf("invalid_token_response")
 	}
 	uStatus, uRaw, _, err := httpJSONWithHeaders(ctx, client, http.MethodGet, SupabaseURL()+"/auth/v1/user",
-		map[string]string{"apikey": SupabasePublishableKey(), "Authorization": "Bearer " + tr.AccessToken}, nil)
+		supabaseHeaders(tr.AccessToken, "", nil), nil)
 	if err != nil || uStatus != http.StatusOK {
 		return Credentials{}, fmt.Errorf("supabase_user_fetch_failed: status=%d err=%v", uStatus, err)
 	}
@@ -1071,46 +1071,37 @@ func AggregatesForArtifact(entries []AggregateEntry, artifactID, preferredHWClas
 	return matched
 }
 
-func SubmitPayload(ctx context.Context, payload SubmissionPayload, client *http.Client) (SubmitResult, error) {
-	return SubmitPayloadForUser(ctx, "", payload, client)
+func postSubmissionPayload(ctx context.Context, expectedUserID, runDir, ua string, payload SubmissionPayload, projected bool, client *http.Client) (SubmitResult, map[string]any, bool, error) {
+	if !projected {
+		if err := cmp.Or(validateSubmissionSecurity(payload, runDir), validateSubmissionPayload(payload)); err != nil {
+			return SubmitResult{}, nil, false, err
+		}
+	}
+	status, raw, _, err := authedJSON(ctx, expectedUserID, http.MethodPost, SupabaseURL()+"/functions/v1/inferyard-submit", ua, nil, payload, client)
+	if err != nil {
+		return SubmitResult{}, nil, false, err
+	}
+	return parseSubmitResponse(status, raw)
 }
 
 func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload SubmissionPayload, client *http.Client) (SubmitResult, error) {
-	if err := validateSubmissionSecurity(payload, ""); err != nil {
-		return SubmitResult{}, err
-	}
-	if err := validateSubmissionPayload(payload); err != nil {
-		return SubmitResult{}, err
-	}
-	status, raw, _, err := authedJSON(ctx, expectedUserID, http.MethodPost, SupabaseURL()+"/functions/v1/inferyard-submit", studioUserAgent, nil, payload, client)
-	if err != nil {
-		return SubmitResult{}, err
-	}
-	var out SubmitResult
-	decodeErr := json.Unmarshal(raw, &out)
-	out.WorkspaceURL = WebsiteURL() + "/me"
-	if status < 200 || status >= 300 {
-		return out, fmt.Errorf("submit_failed (%d): %s", status, cmp.Or(out.Error, fmt.Sprintf("http_%d", status)))
-	}
-	if (status != http.StatusOK && status != http.StatusCreated) || decodeErr != nil || (out.Outcome != "created" && out.Outcome != "duplicate") || out.Error != "" {
-		return SubmitResult{}, ErrInvalidSubmissionResponse
-	}
-	return out, nil
+	res, _, _, err := postSubmissionPayload(ctx, expectedUserID, "", studioUserAgent, payload, false, client)
+	return res, err
 }
 
 func SubmitRunDir(ctx context.Context, runDir string, opts ProjectOptions, dryRun bool, client *http.Client) (CLISubmitResult, error) {
 	payload, err := ProjectRunDir(runDir, opts)
 	if err == nil {
-		err = cmp.Or(validateSubmissionSecurity(payload, runDir), validateSubmissionPayload(payload))
+		err = validateProjectedSubmissionSecurity(payload, runDir)
 	}
 	if err != nil || dryRun {
 		return CLISubmitResult{Status: "previewed", Submission: payload}, err
 	}
-	status, raw, _, err := authedJSON(ctx, "", http.MethodPost, SupabaseURL()+"/functions/v1/inferyard-submit", cliUserAgent, nil, payload, client)
+	res, extra, hasID, err := postSubmissionPayload(ctx, "", runDir, cliUserAgent, payload, true, client)
 	if err != nil {
 		return CLISubmitResult{}, err
 	}
-	return parseSubmitResponseResult(status, raw, payload)
+	return newCLISubmitResult(res, payload, extra, hasID), nil
 }
 
 func FetchPublicBenchmarks(ctx context.Context, client *http.Client) (PublicBenchmarksResult, error) {
@@ -1174,8 +1165,15 @@ func EnsureAndFetchMyProfile(ctx context.Context, expectedUserID string, client 
 	return firstRow(fetchListWithFallback[UserProfile](ctx, expectedUserID, true, "user_profiles", "limit=1", []string{userProfCols}, client))
 }
 
-func patchMyRow[T any](ctx context.Context, expectedUserID, resource, cols, filter string, payload any, client *http.Client) (*T, error) {
-	status, raw, _, err := authedJSON(ctx, expectedUserID, http.MethodPatch, buildPostgRESTURL(resource, cols, filter), "", map[string]string{"Prefer": "return=representation"}, payload, client)
+func patchMyRow[T any](ctx context.Context, expectedUserID, resource, cols string, filterFn func(*Credentials) (string, error), payload any, client *http.Client) (*T, error) {
+	status, raw, _, err := doAuthedWithRefresh(ctx, expectedUserID, client, func(creds *Credentials) (int, []byte, http.Header, error) {
+		filter, err := filterFn(creds)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		h := supabaseHeaders(creds.AccessToken, "", map[string]string{"Prefer": "return=representation", "Content-Type": "application/json"})
+		return httpJSONWithHeaders(ctx, client, http.MethodPatch, buildPostgRESTURL(resource, cols, filter), h, payload)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1193,14 +1191,12 @@ func patchMyRow[T any](ctx context.Context, expectedUserID, resource, cols, filt
 }
 
 func UpdateMyProfile(ctx context.Context, expectedUserID, displayName, bio string, client *http.Client) (*UserProfile, error) {
-	creds, err := loadCredentialsForUser(expectedUserID)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(creds.UserID) == "" {
-		return nil, ErrNotAuthenticated
-	}
-	return patchMyRow[UserProfile](ctx, creds.UserID, "user_profiles", userProfCols, "user_id=eq."+url.QueryEscape(creds.UserID), map[string]string{
+	return patchMyRow[UserProfile](ctx, expectedUserID, "user_profiles", userProfCols, func(creds *Credentials) (string, error) {
+		if strings.TrimSpace(creds.UserID) == "" {
+			return "", ErrNotAuthenticated
+		}
+		return "user_id=eq." + url.QueryEscape(creds.UserID), nil
+	}, map[string]string{
 		"display_name": truncateRunes(strings.TrimSpace(displayName), MaxProfileDisplayRunes),
 		"bio":          truncateRunes(strings.TrimSpace(bio), MaxProfileBioRunes),
 	}, client)
@@ -1218,7 +1214,7 @@ func UpdateMySubmission(ctx context.Context, expectedUserID string, id int64, vi
 	if NoteUnits(trimmed) > MaxNoteUnits {
 		return nil, fmt.Errorf("note_too_long")
 	}
-	return patchMyRow[MySubmission](ctx, expectedUserID, "benchmark_submissions", "id,visibility,note,note_updated_at,status", fmt.Sprintf("id=eq.%d", id), map[string]string{"visibility": vis, "note": trimmed}, client)
+	return patchMyRow[MySubmission](ctx, expectedUserID, "benchmark_submissions", "id,visibility,note,note_updated_at,status", func(*Credentials) (string, error) { return fmt.Sprintf("id=eq.%d", id), nil }, map[string]string{"visibility": vis, "note": trimmed}, client)
 }
 
 func callIDRPC(ctx context.Context, expectedUserID, rpcName string, id int64, expectBool bool, client *http.Client) error {
@@ -1256,7 +1252,7 @@ func CloseMyFeedbackTicket(ctx context.Context, expectedUserID string, id int64,
 
 func DeleteMyFeedbackTicket(ctx context.Context, expectedUserID string, id int64, client *http.Client) error {
 	if id <= 0 {
-		return ErrFeedbackTicketNotFound
+		return ErrRecordNotFound
 	}
 	status, raw, _, err := authedJSON(ctx, expectedUserID, http.MethodDelete, fmt.Sprintf("%s/functions/v1/inferyard-feedback?id=%d", SupabaseURL(), id), "", nil, nil, client)
 	if err != nil {
@@ -1273,7 +1269,7 @@ func DeleteMyFeedbackTicket(ctx context.Context, expectedUserID string, id int64
 	errMsg := feedbackErrorMessage(status, raw, body.Error, decodeErr)
 	switch status {
 	case http.StatusNotFound:
-		return ErrFeedbackTicketNotFound
+		return ErrRecordNotFound
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return fmt.Errorf("%w: %s", feedbackHTTPStatusMap[status], errMsg)
 	default:
@@ -1287,8 +1283,8 @@ func FetchMyFeedbackAttachment(ctx context.Context, storagePath string, opts Spa
 		return nil, "", err
 	}
 	endpoint := fmt.Sprintf("%s/storage/v1/object/authenticated/%s/%s", SupabaseURL(), FeedbackAttachmentsBucket, escapedPath)
-	status, raw, rh, err := doAuthedWithRefresh(ctx, opts.ExpectedUserID, opts.Client, func(token string) (int, []byte, http.Header, error) {
-		return doHTTP(ctx, opts.Client, defaultStorageHTTPClient, http.MethodGet, endpoint, supabaseHeaders(token, "", nil), nil, maxFeedbackAttachmentDownloadBytes+1)
+	status, raw, rh, err := doAuthedWithRefresh(ctx, opts.ExpectedUserID, opts.Client, func(creds *Credentials) (int, []byte, http.Header, error) {
+		return doHTTP(ctx, opts.Client, defaultStorageHTTPClient, http.MethodGet, endpoint, supabaseHeaders(creds.AccessToken, "", nil), nil, maxFeedbackAttachmentDownloadBytes+1)
 	})
 	if err != nil {
 		return nil, "", err
@@ -1356,7 +1352,6 @@ var (
 	ErrInvalidScreenshot          = errors.New("invalid_screenshot_type")
 	ErrScreenshotUploadFailed     = errors.New("screenshot_upload_failed")
 	ErrScreenshotUploadIncomplete = errors.New("screenshot_upload_incomplete")
-	ErrFeedbackTicketNotFound     = errors.New("feedback_ticket_not_found")
 
 	pngMagicBytes               = []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 	multipartHeaderQuoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
@@ -1524,11 +1519,11 @@ func SubmitFeedback(ctx context.Context, payload FeedbackPayload, opts SubmitFee
 		ua = studioUserAgent
 	}
 	endpoint := SupabaseURL() + "/functions/v1/inferyard-feedback"
-	status, raw, _, err := doAuthedWithRefresh(ctx, opts.ExpectedUserID, opts.Client, func(token string) (int, []byte, http.Header, error) {
+	status, raw, _, err := doAuthedWithRefresh(ctx, opts.ExpectedUserID, opts.Client, func(creds *Credentials) (int, []byte, http.Header, error) {
 		if len(multipartBody) == 0 {
-			return httpJSONWithHeaders(ctx, opts.Client, http.MethodPost, endpoint, supabaseHeaders(token, ua, map[string]string{"Content-Type": "application/json"}), payload)
+			return httpJSONWithHeaders(ctx, opts.Client, http.MethodPost, endpoint, supabaseHeaders(creds.AccessToken, ua, map[string]string{"Content-Type": "application/json"}), payload)
 		}
-		return doHTTP(ctx, opts.Client, defaultFeedbackHTTPClient, http.MethodPost, endpoint, supabaseHeaders(token, ua, map[string]string{"Content-Type": multipartCT}), bytes.NewReader(multipartBody), 2<<20)
+		return doHTTP(ctx, opts.Client, defaultFeedbackHTTPClient, http.MethodPost, endpoint, supabaseHeaders(creds.AccessToken, ua, map[string]string{"Content-Type": multipartCT}), bytes.NewReader(multipartBody), 2<<20)
 	})
 	if err != nil {
 		return FeedbackSubmitResult{}, err

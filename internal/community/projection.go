@@ -467,29 +467,6 @@ func StudioRunInputFromReportRun(r reporting.StudioRun) StudioRunInput {
 	return in
 }
 
-func readInputsDoc(runDir, key string) json.RawMessage {
-	raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json"))
-	if err != nil {
-		return nil
-	}
-	var top map[string]json.RawMessage
-	if json.Unmarshal(raw, &top) != nil {
-		return nil
-	}
-	if docsRaw, ok := top["documents"]; ok {
-		var nested map[string]json.RawMessage
-		if json.Unmarshal(docsRaw, &nested) == nil && len(nested) > 0 {
-			top = nested
-		}
-	}
-	entry := top[key]
-	var wrapper struct{ Payload json.RawMessage }
-	if len(entry) > 0 && json.Unmarshal(entry, &wrapper) == nil && len(wrapper.Payload) > 0 && string(wrapper.Payload) != "null" {
-		return wrapper.Payload
-	}
-	return entry
-}
-
 func scanRunJSONL(runDir, name string, fn func(line []byte) bool) error {
 	rc, _, err := evidence.OpenLog(runDir, name)
 	if err != nil {
@@ -967,7 +944,11 @@ func projectVerifiedRun(runDir string, preloaded *StudioRunInput, opts ProjectOp
 			return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
 		}
 		if rec.TelemetryIndexed {
-			return ProjectStoreRun(context.Background(), wdb, rec.RunID, opts)
+			sub, err := ProjectStoreRun(context.Background(), wdb, rec.RunID, opts)
+			if err == nil && !sub.SecurityOverride && detectRunSecurityOverride(runDir, "") {
+				sub.SecurityOverride = true
+			}
+			return sub, err
 		}
 		manifestSHA, preloaded = rec.RunDigest, nil
 	}

@@ -357,6 +357,139 @@ func TestSubmitRunDirValidatesResponseBody(t *testing.T) {
 			if res.Outcome != tc.outcome || res.SubmissionID == nil || *res.SubmissionID != tc.subID {
 				t.Fatalf("SubmitRunDir(%s) got outcome=%q subID=%v", tc.name, res.Outcome, res.SubmissionID)
 			}
+			if tc.name == "created_201" {
+				encoded, err := json.Marshal(res)
+				if err != nil || !strings.Contains(string(encoded), `"extra_tag":"ok"`) {
+					t.Fatalf("SubmitRunDir(%s) did not preserve extra_tag: %s err=%v", tc.name, string(encoded), err)
+				}
+			}
 		})
+	}
+}
+
+func TestSubmitPayloadForUserAndRunDirErrorSentinelParity(t *testing.T) {
+	cases := []struct {
+		name      string
+		status    int
+		ct        string
+		body      string
+		wantSent  error
+		wantCode  string
+		wantInErr string
+	}{
+		{"403_json_blocked", http.StatusForbidden, "application/json", `{"error":"account_blocked"}`, ErrAccountBlocked, "account_blocked", "account_blocked"},
+		{"403_non_json", http.StatusForbidden, "text/html", `<html>403 Forbidden</html>`, ErrAccountBlocked, "", "<html>403 Forbidden</html>"},
+		{"413_json_too_large", http.StatusRequestEntityTooLarge, "application/json", `{"error":"payload_too_large"}`, ErrPayloadTooLarge, "payload_too_large", "payload_too_large"},
+		{"413_non_json", http.StatusRequestEntityTooLarge, "text/plain", `Request Entity Too Large`, ErrPayloadTooLarge, "", "Request Entity Too Large"},
+		{"429_json_rate_limited", http.StatusTooManyRequests, "application/json", `{"error":"rate_limit_exceeded"}`, ErrRateLimited, "rate_limit_exceeded", "rate_limit_exceeded"},
+		{"429_non_json", http.StatusTooManyRequests, "text/plain", `Too Many Requests`, ErrRateLimited, "", "Too Many Requests"},
+		{"401_json_after_refresh", http.StatusUnauthorized, "application/json", `{"error":"invalid_or_expired_token"}`, ErrAuthExpired, "invalid_or_expired_token", "invalid_or_expired_token"},
+		{"401_non_json_after_refresh", http.StatusUnauthorized, "text/plain", `Unauthorized`, ErrAuthExpired, "", "Unauthorized"},
+		{"502_non_json_preserves_raw", http.StatusBadGateway, "text/plain", `Bad Gateway`, nil, "", "Bad Gateway"},
+	}
+
+	speed := 55.0
+	basePayload := SubmissionPayload{
+		SchemaVersion: SubmissionSchemaVersion, SourceManifestSHA256: strings.Repeat("b", 64),
+		ArtifactID: "model-a", BindingConfidence: "catalog_matched", Engine: "llama-cpp", Backend: "metal",
+		Suite: "zh-core", BundleVersion: "3.1.0", ScorerVersion: "phase2.v3", ReasoningMode: "off",
+		SpeedMetric: "decode_tps", SpeedTPS: &speed, HardwareLabel: "Apple M4 Max", HardwareClass: "apple-m4-max", Visibility: "public",
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/auth/v1/token":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"access_token":"fresh-tok","refresh_token":"fresh-ref"}`)
+				case "/auth/v1/user":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"id":"uid-err","identities":[{"provider":"github","identity_data":{"user_name":"alice"}}]}`)
+				case "/functions/v1/inferyard-submit":
+					w.Header().Set("Content-Type", tc.ct)
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			writeTestCredentials(t, srv.URL, "uid-err", "alice", "tok-1", "ref-1")
+			t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(t.TempDir(), "cache"))
+
+			res, payloadErr := SubmitPayloadForUser(context.Background(), "uid-err", basePayload, srv.Client())
+			if payloadErr == nil {
+				t.Fatalf("SubmitPayloadForUser(%s) expected error, got res=%+v", tc.name, res)
+			}
+			if res.Error != tc.wantCode {
+				t.Fatalf("SubmitPayloadForUser(%s) res.Error=%q, want %q", tc.name, res.Error, tc.wantCode)
+			}
+
+			runDir := filepath.Join(t.TempDir(), "run-err")
+			writeTestSealedRun(t, runDir, testSealedRunOpts{complete: true})
+			_, dirErr := SubmitRunDir(context.Background(), runDir, ProjectOptions{}, false, srv.Client())
+			if dirErr == nil {
+				t.Fatalf("SubmitRunDir(%s) expected error", tc.name)
+			}
+
+			for label, err := range map[string]error{"SubmitPayloadForUser": payloadErr, "SubmitRunDir": dirErr} {
+				if tc.wantSent != nil && !errors.Is(err, tc.wantSent) {
+					t.Errorf("%s(%s): err=%v does not wrap %v", label, tc.name, err, tc.wantSent)
+				}
+				if tc.wantSent == nil {
+					for _, s := range []error{ErrAccountBlocked, ErrPayloadTooLarge, ErrRateLimited, ErrAuthExpired} {
+						if errors.Is(err, s) {
+							t.Errorf("%s(%s): err=%v unexpectedly wrapped %v", label, tc.name, err, s)
+						}
+					}
+				}
+				if !strings.Contains(err.Error(), tc.wantInErr) {
+					t.Errorf("%s(%s): err=%q missing %q", label, tc.name, err.Error(), tc.wantInErr)
+				}
+			}
+		})
+	}
+
+	t.Run("200_invalid_submission_id_type", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"outcome":"created","submission_id":"bad"}`)
+		}))
+		defer srv.Close()
+		writeTestCredentials(t, srv.URL, "uid-err", "alice", "tok-1", "ref-1")
+		if _, err := SubmitPayloadForUser(context.Background(), "uid-err", basePayload, srv.Client()); !errors.Is(err, ErrInvalidSubmissionResponse) {
+			t.Fatalf("expected ErrInvalidSubmissionResponse, got %v", err)
+		}
+	})
+}
+
+func TestRunOverrideInputsSingleReadAndDepth(t *testing.T) {
+	depth5Dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(depth5Dir, "inputs.json"), []byte(`{"documents":{"config":{"payload":{"d1":{"d2":{"d3":{"d4":{"d5":{"security_override":true}}}}}}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !detectRunSecurityOverride(depth5Dir, "") {
+		t.Fatal("expected depth-5 security_override inside documents.config.payload to be detected")
+	}
+	depth6Dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(depth6Dir, "inputs.json"), []byte(`{"documents":{"config":{"payload":{"d1":{"d2":{"d3":{"d4":{"d5":{"d6":{"security_override":true}}}}}}}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if detectRunSecurityOverride(depth6Dir, "") {
+		t.Fatal("depth-6 security_override inside documents.config.payload must not trigger past depth 5")
+	}
+	for name, body := range map[string]string{
+		"documents_config_direct": `{"documents":{"config":{"memory_override":true}}}`,
+		"config_payload":          `{"config":{"payload":{"memory_override":true}}}`,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "inputs.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !detectRunMemoryOverride(dir, "") {
+			t.Errorf("detectRunMemoryOverride(%s) = false, want true", name)
+		}
 	}
 }
