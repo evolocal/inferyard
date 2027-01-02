@@ -1,9 +1,10 @@
 package proxy
 
 import (
-	"sort"
 	"strconv"
 	"strings"
+
+	"inferyard/internal/contracts/stream"
 )
 
 type observedToolCall struct {
@@ -59,11 +60,7 @@ func classifyTurnRole(
 }
 
 type turnObserver struct {
-	tSendNS        int64
-	tFirstTokenNS  *int64
-	tFirstAnswerNS *int64
-	tEndNS         int64
-	streaming      bool
+	clock *stream.TimingTracker
 
 	promptTokens     *int64
 	cachedTokens     *int64
@@ -72,32 +69,25 @@ type turnObserver struct {
 	timings          *EngineTimings
 	finishReason     *string
 
-	chatToolCalls map[int]*observedToolCall
+	chatToolCalls stream.ToolCallAccumulator
 	respToolCalls map[string]*observedToolCall
 	respToolOrder []string
 	respFinalized bool
 }
 
 func newTurnObserver(tSendNS int64, streaming bool) *turnObserver {
-	return &turnObserver{tSendNS: tSendNS, streaming: streaming}
-}
-
-func (o *turnObserver) markFirstToken(nowNS int64) {
-	if o.streaming && o.tFirstTokenNS == nil {
-		o.tFirstTokenNS = int64Ptr(nowNS)
+	return &turnObserver{
+		clock: stream.NewTimingTracker(tSendNS, stream.TimingPolicy{
+			Streaming:            streaming,
+			MarkNonStreaming:     false,
+			RequireNonWhitespace: false,
+			ToolCallMarksAnswer:  true,
+		}),
 	}
 }
 
-func (o *turnObserver) markFirstAnswer(nowNS int64) {
-	if !o.streaming {
-		return
-	}
-	if o.tFirstTokenNS == nil {
-		o.tFirstTokenNS = int64Ptr(nowNS)
-	}
-	if o.tFirstAnswerNS == nil {
-		o.tFirstAnswerNS = int64Ptr(nowNS)
-	}
+func (o *turnObserver) setStreaming(streaming bool) {
+	o.clock.SetStreaming(streaming)
 }
 
 func (o *turnObserver) observeChatEvent(data string, nowNS int64) {
@@ -106,12 +96,10 @@ func (o *turnObserver) observeChatEvent(data string, nowNS int64) {
 		return
 	}
 	if trimmed == "[DONE]" {
-		if o.tEndNS == 0 {
-			o.tEndNS = nowNS
-		}
+		o.clock.MarkEnd(nowNS)
 		return
 	}
-	obj, ok := decodeJSONMap([]byte(trimmed))
+	obj, ok := stream.DecodeJSONObject([]byte(trimmed))
 	if !ok {
 		return
 	}
@@ -119,8 +107,8 @@ func (o *turnObserver) observeChatEvent(data string, nowNS int64) {
 }
 
 func (o *turnObserver) observeChatResponse(raw []byte, nowNS int64) {
-	o.tEndNS = nowNS
-	obj, ok := decodeJSONMap(raw)
+	o.clock.SetEnd(nowNS)
+	obj, ok := stream.DecodeJSONObject(raw)
 	if !ok {
 		return
 	}
@@ -128,7 +116,7 @@ func (o *turnObserver) observeChatResponse(raw []byte, nowNS int64) {
 }
 
 func (o *turnObserver) observeChatMap(obj map[string]any, nowNS int64, streaming bool) {
-	if t := extractEngineTimings(obj); t != nil {
+	if t := stream.ExtractEngineTimings(obj); t != nil {
 		o.timings = t
 	}
 	if usage, ok := obj["usage"].(map[string]any); ok {
@@ -151,18 +139,15 @@ func (o *turnObserver) observeChatMap(obj map[string]any, nowNS int64, streaming
 		containerKey = "delta"
 	}
 	if container, ok := choice[containerKey].(map[string]any); ok {
-		if r, ok := container["reasoning_content"].(string); ok && r != "" {
-			o.markFirstToken(nowNS)
+		if r, ok, _ := stream.ExtractReasoning(container, stream.ReasoningOptions{IncludeReasoningContent: true}); ok {
+			o.clock.ObserveText(stream.ChannelReasoning, r, nowNS)
 		}
-		if r, ok := container["reasoning"].(string); ok && r != "" {
-			o.markFirstToken(nowNS)
-		}
-		if c, ok := container["content"].(string); ok && c != "" {
-			o.markFirstAnswer(nowNS)
+		if c, ok := container["content"].(string); ok {
+			o.clock.ObserveText(stream.ChannelContent, c, nowNS)
 		}
 		if tcs, ok := container["tool_calls"].([]any); ok && len(tcs) > 0 {
-			o.markFirstAnswer(nowNS)
-			o.accumulateChatToolCalls(tcs)
+			o.clock.ObserveToolCall(nowNS)
+			o.chatToolCalls.AcceptDeltaLenient(tcs)
 		}
 	}
 	if fr, ok := choice["finish_reason"].(string); ok && fr != "" {
@@ -170,51 +155,19 @@ func (o *turnObserver) observeChatMap(obj map[string]any, nowNS int64, streaming
 	}
 }
 
-func (o *turnObserver) accumulateChatToolCalls(items []any) {
-	if o.chatToolCalls == nil {
-		o.chatToolCalls = make(map[int]*observedToolCall, len(items))
-	}
-	for pos, raw := range items {
-		m, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		idx := pos
-		if n, nOK := asNonNegInt(m["index"]); nOK {
-			idx = int(n)
-		}
-		slot := o.chatToolCalls[idx]
-		if slot == nil {
-			slot = &observedToolCall{}
-			o.chatToolCalls[idx] = slot
-		}
-		if id, ok := m["id"].(string); ok && id != "" {
-			slot.ID = id
-		}
-		if fn, ok := m["function"].(map[string]any); ok {
-			if name, ok := fn["name"].(string); ok && name != "" {
-				slot.Name += name
-			}
-			if args, ok := fn["arguments"].(string); ok && args != "" {
-				slot.Arguments += args
-			}
-		}
-	}
-}
-
-func (o *turnObserver) observeResponsesSSE(ev sseEvent, nowNS int64) {
+func (o *turnObserver) observeResponsesSSE(ev stream.SSEEvent, nowNS int64) {
 	trimmed := strings.TrimSpace(ev.Data)
 	if trimmed == "" || trimmed == "[DONE]" {
-		if trimmed == "[DONE]" && o.tEndNS == 0 {
-			o.tEndNS = nowNS
+		if trimmed == "[DONE]" {
+			o.clock.MarkEnd(nowNS)
 		}
 		return
 	}
-	obj, ok := decodeJSONMap([]byte(trimmed))
+	obj, ok := stream.DecodeJSONObject([]byte(trimmed))
 	if !ok {
 		return
 	}
-	if t := extractEngineTimings(obj); t != nil {
+	if t := stream.ExtractEngineTimings(obj); t != nil {
 		o.timings = t
 	}
 	evType, _ := obj["type"].(string)
@@ -223,16 +176,16 @@ func (o *turnObserver) observeResponsesSSE(ev sseEvent, nowNS int64) {
 	}
 	switch evType {
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.reasoning.delta":
-		if d, ok := obj["delta"].(string); ok && d != "" {
-			o.markFirstToken(nowNS)
+		if d, ok := obj["delta"].(string); ok {
+			o.clock.ObserveText(stream.ChannelReasoning, d, nowNS)
 		}
 	case "response.output_text.delta":
-		if d, ok := obj["delta"].(string); ok && d != "" {
-			o.markFirstAnswer(nowNS)
+		if d, ok := obj["delta"].(string); ok {
+			o.clock.ObserveText(stream.ChannelContent, d, nowNS)
 		}
 	case "response.function_call_arguments.delta":
 		if d, ok := obj["delta"].(string); ok && d != "" {
-			o.markFirstAnswer(nowNS)
+			o.clock.ObserveToolCall(nowNS)
 			if key := responsesToolKey(obj); key != "" {
 				o.ensureRespToolSlot(key).Arguments += d
 			}
@@ -250,14 +203,12 @@ func (o *turnObserver) observeResponsesSSE(ev sseEvent, nowNS int64) {
 	case "response.output_item.added", "response.output_item.done":
 		if item, ok := obj["item"].(map[string]any); ok {
 			if itemType, _ := item["type"].(string); itemType == "function_call" {
-				o.markFirstAnswer(nowNS)
+				o.clock.ObserveToolCall(nowNS)
 				o.recordRespToolItem(item, evType == "response.output_item.done")
 			}
 		}
 	case "response.completed", "response.incomplete", "response.failed":
-		if o.tEndNS == 0 {
-			o.tEndNS = nowNS
-		}
+		o.clock.MarkEnd(nowNS)
 		if respObj, ok := obj["response"].(map[string]any); ok {
 			o.observeResponsesObject(respObj)
 		}
@@ -265,14 +216,14 @@ func (o *turnObserver) observeResponsesSSE(ev sseEvent, nowNS int64) {
 }
 
 func (o *turnObserver) observeResponsesBody(raw []byte, nowNS int64) {
-	o.tEndNS = nowNS
-	if obj, ok := decodeJSONMap(raw); ok {
+	o.clock.SetEnd(nowNS)
+	if obj, ok := stream.DecodeJSONObject(raw); ok {
 		o.observeResponsesObject(obj)
 	}
 }
 
 func (o *turnObserver) observeResponsesObject(respObj map[string]any) {
-	if t := extractEngineTimings(respObj); t != nil {
+	if t := stream.ExtractEngineTimings(respObj); t != nil {
 		o.timings = t
 	}
 	if usage, ok := respObj["usage"].(map[string]any); ok {
@@ -337,7 +288,7 @@ func responsesToolKey(obj map[string]any) string {
 	if id, ok := obj["call_id"].(string); ok && id != "" {
 		return id
 	}
-	if idx, ok := asNonNegInt(obj["output_index"]); ok {
+	if idx, ok := stream.AsNonNegInt(obj["output_index"]); ok {
 		return "idx_" + strconv.FormatInt(idx, 10)
 	}
 	return ""
@@ -379,48 +330,29 @@ func (o *turnObserver) recordRespToolItem(item map[string]any, overwriteArgs boo
 	}
 }
 
-func (o *turnObserver) observeUsage(usage map[string]any) {
-	if v, ok := firstNonNegInt(usage, "prompt_tokens", "input_tokens"); ok {
-		o.promptTokens = int64Ptr(v)
-	}
-	if v, ok := firstNonNegInt(usage, "completion_tokens", "output_tokens"); ok {
-		o.completionTokens = int64Ptr(v)
-	}
-	for _, detailKey := range []string{"prompt_tokens_details", "input_tokens_details"} {
-		if m, ok := usage[detailKey].(map[string]any); ok {
-			if v, ok := asNonNegInt(m["cached_tokens"]); ok {
-				o.cachedTokens = int64Ptr(v)
-			}
-		}
-	}
-	for _, detailKey := range []string{"completion_tokens_details", "output_tokens_details"} {
-		if m, ok := usage[detailKey].(map[string]any); ok {
-			if v, ok := asNonNegInt(m["reasoning_tokens"]); ok {
-				o.reasoningTokens = int64Ptr(v)
-			}
-		}
+func setOptInt64(dst **int64, src *int64) {
+	if src != nil {
+		*dst = src
 	}
 }
 
-func (o *turnObserver) finalize(base TurnRecord, fallbackEndNS int64) TurnRecord {
-	endNS := o.tEndNS
-	if endNS == 0 {
-		endNS = fallbackEndNS
-	}
-	if endNS < o.tSendNS {
-		endNS = o.tSendNS
-	}
-	base.MonotonicStartNS = o.tSendNS
-	base.MonotonicEndNS = endNS
-	base.TotalMS = float64Ptr(float64(endNS-o.tSendNS) / 1e6)
+func (o *turnObserver) observeUsage(usage map[string]any) {
+	delta := stream.ExtractUsageLenient(usage)
+	setOptInt64(&o.promptTokens, delta.PromptTokens)
+	setOptInt64(&o.completionTokens, delta.CompletionTokens)
+	setOptInt64(&o.cachedTokens, delta.CachedTokens)
+	setOptInt64(&o.reasoningTokens, delta.ReasoningTokens)
+}
 
-	if o.tFirstTokenNS != nil {
-		base.TTFTMS = float64Ptr(max(float64(*o.tFirstTokenNS-o.tSendNS)/1e6, 0))
-		base.GenerationMS = float64Ptr(max(float64(endNS-*o.tFirstTokenNS)/1e6, 0))
-	}
-	if o.tFirstAnswerNS != nil {
-		base.FirstAnswerMS = float64Ptr(max(float64(*o.tFirstAnswerNS-o.tSendNS)/1e6, 0))
-	}
+func (o *turnObserver) finalize(base TurnRecord, fallbackEndNS int64) TurnRecord {
+	summary := o.clock.Finalize(fallbackEndNS, o.completionTokens)
+	base.MonotonicStartNS = summary.StartNS
+	base.MonotonicEndNS = summary.EndNS
+	base.TotalMS = summary.TotalMS
+	base.TTFTMS = summary.TTFTMS
+	base.FirstAnswerMS = summary.FirstAnswerMS
+	base.GenerationMS = summary.GenerationMS
+	base.ClientDecodeTPS = summary.ClientDecodeTPS
 
 	base.PromptTokens = cloneInt64Ptr(o.promptTokens)
 	base.CompletionTokens = cloneInt64Ptr(o.completionTokens)
@@ -439,18 +371,13 @@ func (o *turnObserver) finalize(base TurnRecord, fallbackEndNS int64) TurnRecord
 		base.NewPromptTokens = cloneInt64Ptr(o.timings.PromptN)
 	}
 
-	if base.CompletionTokens != nil && *base.CompletionTokens >= 2 && base.GenerationMS != nil && *base.GenerationMS > 0 {
-		tps := float64(*base.CompletionTokens-1) / (*base.GenerationMS / 1000.0)
-		base.ClientDecodeTPS = float64Ptr(tps)
-	}
-
 	calls := o.orderedToolCalls()
 	base.ToolCallsCount = len(calls)
 	if len(calls) > 0 {
 		base.ToolNames = make([]string, 0, len(calls))
 		for _, tc := range calls {
 			base.ToolNames = append(base.ToolNames, tc.Name)
-			if isValidJSONObject(tc.Arguments) {
+			if stream.IsValidJSONObject(tc.Arguments) {
 				base.ToolCallsValidJSON++
 			}
 		}
@@ -459,24 +386,19 @@ func (o *turnObserver) finalize(base TurnRecord, fallbackEndNS int64) TurnRecord
 	return base
 }
 
-func (o *turnObserver) orderedToolCalls() []*observedToolCall {
-	if len(o.chatToolCalls) > 0 {
-		indices := make([]int, 0, len(o.chatToolCalls))
-		for idx := range o.chatToolCalls {
-			indices = append(indices, idx)
-		}
-		sort.Ints(indices)
-		out := make([]*observedToolCall, 0, len(indices))
-		for _, idx := range indices {
-			out = append(out, o.chatToolCalls[idx])
-		}
-		return out
+func (o *turnObserver) orderedToolCalls() []stream.ToolCall {
+	if calls := o.chatToolCalls.RawCalls(); len(calls) > 0 {
+		return calls
 	}
 	if len(o.respToolOrder) > 0 {
-		out := make([]*observedToolCall, 0, len(o.respToolOrder))
+		out := make([]stream.ToolCall, 0, len(o.respToolOrder))
 		for _, k := range o.respToolOrder {
 			if slot := o.respToolCalls[k]; slot != nil {
-				out = append(out, slot)
+				out = append(out, stream.ToolCall{
+					ID:        slot.ID,
+					Name:      slot.Name,
+					Arguments: slot.Arguments,
+				})
 			}
 		}
 		return out

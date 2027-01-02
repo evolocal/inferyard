@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/stream"
 )
 
 func normalizeUpstreamOrigin(raw string) (string, error) {
@@ -154,7 +155,7 @@ func classifyUpstreamReadError(err error) string {
 	return "upstream_read_error"
 }
 
-func (s *Server) passthroughSSE(ctx context.Context, w http.ResponseWriter, resp *http.Response, onEvent func(sseEvent, int64)) (bool, error) {
+func (s *Server) passthroughSSE(ctx context.Context, w http.ResponseWriter, resp *http.Response, onEvent func(stream.SSEEvent, int64)) (bool, error) {
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
 		ct = "text/event-stream; charset=utf-8"
@@ -169,7 +170,7 @@ func (s *Server) passthroughSSE(ctx context.Context, w http.ResponseWriter, resp
 		flusher.Flush()
 	}
 
-	var parser sseParser
+	parser := stream.NewSSEDecoder(stream.SSEOptions{DropEmptyData: true})
 	buf := make([]byte, 32*1024)
 	for {
 		n, readErr := resp.Body.Read(buf)
@@ -182,7 +183,8 @@ func (s *Server) passthroughSSE(ctx context.Context, w http.ResponseWriter, resp
 			if flusher != nil {
 				flusher.Flush()
 			}
-			for _, ev := range parser.Feed(chunk) {
+			events, _ := parser.Feed(chunk)
+			for _, ev := range events {
 				onEvent(ev, now)
 			}
 		}
@@ -198,7 +200,8 @@ func (s *Server) passthroughSSE(ctx context.Context, w http.ResponseWriter, resp
 		}
 	}
 	now := s.nowMonoNS()
-	for _, ev := range parser.Finish() {
+	events, _ := parser.Finish()
+	for _, ev := range events {
 		onEvent(ev, now)
 	}
 	return false, nil

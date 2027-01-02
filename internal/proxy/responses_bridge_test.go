@@ -14,22 +14,6 @@ import (
 	"time"
 )
 
-func parseResponsesSSEStream(raw []byte) ([]sseEvent, map[string]map[string]any) {
-	var p sseParser
-	events := append(p.Feed(raw), p.Finish()...)
-	byType := make(map[string]map[string]any)
-	for _, ev := range events {
-		if obj, ok := decodeJSONMap([]byte(ev.Data)); ok {
-			t, _ := obj["type"].(string)
-			if t == "" {
-				t = ev.Event
-			}
-			byType[t] = obj
-		}
-	}
-	return events, byType
-}
-
 func TestResponsesAutoFallbackAndCodexMultiTurnBridge(t *testing.T) {
 	var responsesHits atomic.Int32
 	var chatHits atomic.Int32

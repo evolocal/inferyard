@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/contracts/stream"
 	"inferyard/internal/logging"
 )
 
@@ -161,7 +162,7 @@ func TestPassthroughSSEAbortsDownstreamOnUpstreamMidChunkAbort(t *testing.T) {
 			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 			Body:       &errBodyReader{data: []byte("data: hi\n\n"), err: context.Canceled},
 		}
-		abort, err := srv.passthroughSSE(ctx, httptest.NewRecorder(), resp2, func(sseEvent, int64) {})
+		abort, err := srv.passthroughSSE(ctx, httptest.NewRecorder(), resp2, func(stream.SSEEvent, int64) {})
 		if abort {
 			t.Fatal("expected abort=false when client context is canceled")
 		}

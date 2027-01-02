@@ -19,6 +19,7 @@ import (
 
 	"pgregory.net/rapid"
 
+	"inferyard/internal/contracts/stream"
 	"inferyard/internal/logging"
 )
 
@@ -124,7 +125,7 @@ func TestPropProxyOversizedNonStreamingReturns502(t *testing.T) {
 		}
 
 		if oversized {
-			doc, ok := decodeJSONMap(rec.Body.Bytes())
+			doc, ok := stream.DecodeJSONObject(rec.Body.Bytes())
 			errObj, _ := doc["error"].(map[string]any)
 			if rec.Code != 502 || !ok || errObj["code"] != "upstream_response_too_large" {
 				rt.Fatalf("route=%s status=%d oversized: code=%d bodyLen=%d errCode=%v", route, upstreamStatus, rec.Code, rec.Body.Len(), errObj["code"])
@@ -140,7 +141,7 @@ func TestPropProxyOversizedNonStreamingReturns502(t *testing.T) {
 			rt.Fatalf("route=%s bounded: got %d, want %d", route, rec.Code, upstreamStatus)
 		}
 		if upstreamStatus == 200 && sup == -1 {
-			if doc, ok := decodeJSONMap(rec.Body.Bytes()); !ok || doc["status"] != "completed" {
+			if doc, ok := stream.DecodeJSONObject(rec.Body.Bytes()); !ok || doc["status"] != "completed" {
 				rt.Fatalf("route=%s bounded bridged invalid: %s", route, rec.Body.String())
 			}
 		} else if wantLen := len(prefix) + int(fillLen) + len(suffix); rec.Body.Len() != wantLen {
@@ -297,8 +298,8 @@ func TestPropResponsesSSEBridgeDedupTruncatedAndCorruptFrames(t *testing.T) {
 		evs, byType := parseResponsesSSEStream(rec.Body.Bytes())
 		var gotReason strings.Builder
 		for i, ev := range evs {
-			obj, ok := decodeJSONMap([]byte(ev.Data))
-			if seq, sOK := asNonNegInt(obj["sequence_number"]); !ok || !sOK || int(seq) != i {
+			obj, ok := stream.DecodeJSONObject([]byte(ev.Data))
+			if seq, sOK := stream.AsNonNegInt(obj["sequence_number"]); !ok || !sOK || int(seq) != i {
 				rt.Fatalf("event %d bad JSON or seq: %q", i, ev.Data)
 			}
 			if obj["type"] == "response.reasoning_summary_text.delta" {
@@ -394,7 +395,7 @@ func TestPropResponsesNonStreamingBridgeRejectsErrorsAndMalformed200(t *testing.
 			rt.Fatalf("kind=%s status srv=%d gw=%d, want 502", kind, srvRec.Code, gwRec.Code)
 		}
 		for _, raw := range [][]byte{srvRec.Body.Bytes(), gwRec.Body.Bytes()} {
-			doc, ok := decodeJSONMap(raw)
+			doc, ok := stream.DecodeJSONObject(raw)
 			if _, hasErr := doc["error"].(map[string]any); !ok || doc["status"] == "completed" || !hasErr {
 				rt.Fatalf("kind=%s bad error body: %s", kind, string(raw))
 			}

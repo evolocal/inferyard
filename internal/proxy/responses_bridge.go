@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/stream"
 )
 
 func translateResponsesToChat(
@@ -401,7 +402,7 @@ func invalidUpstreamResponseError(msg string) *nonStreamingBridgeError {
 }
 
 func buildNonStreamingResponsesOutputs(rawChatBody []byte) ([]any, string, []*observedToolCall, *nonStreamingBridgeError) {
-	obj, ok := decodeJSONMap(rawChatBody)
+	obj, ok := stream.DecodeJSONObject(rawChatBody)
 	if !ok {
 		return nil, "", nil, invalidUpstreamResponseError("upstream returned invalid chat completion JSON")
 	}
@@ -425,11 +426,7 @@ func buildNonStreamingResponsesOutputs(rawChatBody []byte) ([]any, string, []*ob
 	}
 
 	var outputs []any
-	reasoning, _ := msg["reasoning_content"].(string)
-	if reasoning == "" {
-		reasoning, _ = msg["reasoning"].(string)
-	}
-	if reasoning != "" {
+	if reasoning, ok, _ := stream.ExtractReasoning(msg, stream.ReasoningOptions{IncludeReasoningContent: true}); ok && reasoning != "" {
 		outputs = append(outputs, map[string]any{
 			"id":     newPrefixedID("rs_"),
 			"type":   "reasoning",
