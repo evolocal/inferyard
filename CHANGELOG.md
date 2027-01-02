@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.82
+
+- No upgrade steps are required. This release contains no database migrations, manifest, or recommendation format changes; existing workspaces and local daemon state are unaffected. The changes focus on the public release delivery pipeline, CI, and small daemon and benchmark-driver fixes.
+
+- Recover and mirror GitHub-published release assets on Cloudflare R2 without republishing: missing assets are backfilled idempotently, already-published releases can be synced read-only, and the public `latest.json`, CORS headers, `SHA256SUMS`, and asset reachability are verified after every publish. (#992, #993, #994, #998)
+
+- Preflight Cloudflare R2 capacity, access, and public CDN health before publishing, refuse to publish an older release over a newer one, and automatically retire superseded Studio release directories and prune outdated engine blobs (engine blob grace period reduced from 14 days to 1). (#991, #995, #1005)
+
+- Streamline the release pipeline into a single `Release` workflow dispatched on `main` from a pinned merged source commit, keeping optional three-platform native UI acceptance (`run_device_acceptance`) for larger releases. (#997, #1001, #1005)
+
+- Fix Windows parity when tracking the local `inferyardd` daemon: extracted daemon home paths are normalized, and orphaned Dima daemon processes are reaped so stale daemons cannot hold locks or block engine updates after previous sessions. (#996, #1003)
+
+- Make `pi` and `dsh` external benchmark drivers usable for real-machine agentbench runs. (#1000)
+
+- Speed up PR and Merge Queue CI, prune stale caches, clean R2 staging before sync, and consolidate repository hygiene checks into a single Python entrypoint. (#999, #1006, #1008)
+
 ## 0.0.81
 
 - **Before upgrading**, let active local jobs finish and shut down any running `inferyardd` normally. The new daemon automatically upgrades `node.db` from schema v2 to v4. Back up the daemon state before upgrading if you need to roll back to v0.0.80. Existing workspaces remain on database schema v6. (#947, #958)
