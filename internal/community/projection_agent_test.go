@@ -17,14 +17,47 @@ import (
 func i64p(v int64) *int64     { return &v }
 func f64p(v float64) *float64 { return &v }
 
+type agentFixtureOpts struct {
+	runID           string
+	scenarioID      string
+	scenarioVersion string
+	driverExitCode  int
+	noTurns         bool
+	cancelled       bool
+	timedOut        bool
+	errorCategory   *string
+	httpStatus      int
+	toolCalls       int
+	verifPassed     bool
+	zeroPass        bool
+	allPass         bool
+}
+
 func writeAgentRunDirFixture(t *testing.T, runDir string) {
+	t.Helper()
+	writeAgentRunFixture(t, runDir, agentFixtureOpts{runID: "agent-comm-01", toolCalls: 1, verifPassed: true})
+}
+
+func writeAgentRunFixture(t *testing.T, runDir string, cfg agentFixtureOpts) {
 	t.Helper()
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
+	runID := cfg.runID
+	if runID == "" {
+		runID = "agent-comm-01"
+	}
+	scenarioID := cfg.scenarioID
+	if scenarioID == "" {
+		scenarioID = agentbench.ScenarioIDRadixKVv2
+	}
+	scenarioVersion := cfg.scenarioVersion
+	if scenarioVersion == "" {
+		scenarioVersion = "2.0.0"
+	}
 	runDoc := map[string]any{
 		"schema_version": agentbench.SchemaVersion,
-		"run_id":         "agent-comm-01",
+		"run_id":         runID,
 		"suite":          agentbench.SuiteID,
 		"profile":        agentbench.ProfileID,
 		"started_at":     "2026-04-01T00:00:00Z",
@@ -34,8 +67,8 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 		"engine":         map[string]any{"adapter": "llama-cpp", "release": "b5000", "base_url": "http://127.0.0.1:18080/v1"},
 		"agent":          map[string]any{"id": "dima", "display_name": "Dima", "version": "0.1.0", "protocol_mode": "native_responses", "protocol_modes_observed": []string{"native_responses"}},
 		"scenario": map[string]any{
-			"id":                         agentbench.ScenarioIDRadixKVv2,
-			"version":                    "2.0.0",
+			"id":                         scenarioID,
+			"version":                    scenarioVersion,
 			"context_tier":               agentbench.Tier200K,
 			"target_start_tokens":        131072,
 			"target_max_tokens":          196608,
@@ -49,7 +82,11 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 			"driver_base_overhead_bytes": 1024,
 			"seed_prompt_bytes":          524288,
 		},
-		"execution": map[string]any{"driver_exit_code": 0, "timed_out": false, "cancelled": false},
+		"execution": map[string]any{"driver_exit_code": cfg.driverExitCode, "timed_out": cfg.timedOut, "cancelled": cfg.cancelled},
+	}
+	httpStatus := cfg.httpStatus
+	if httpStatus == 0 {
+		httpStatus = 200
 	}
 	turns := []proxy.TurnRecord{
 		{
@@ -58,15 +95,16 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 			Role:               proxy.TurnRolePrimary,
 			APIEndpoint:        "/v1/responses",
 			ProtocolMode:       proxy.ProtocolModeNativeResponses,
-			HTTPStatus:         200,
+			HTTPStatus:         httpStatus,
 			TTFTMS:             f64p(11000.0),
 			TotalMS:            f64p(18000.0),
 			PromptTokens:       i64p(136000),
 			CompletionTokens:   i64p(300),
 			ClientDecodeTPS:    f64p(42.5),
 			EngineTimings:      &proxy.EngineTimings{PromptN: i64p(136000), PromptMS: f64p(10500.0), PromptPerSecond: f64p(12952.4), PredictedN: i64p(300), PredictedPerSecond: f64p(42.5)},
-			ToolCallsCount:     1,
-			ToolCallsValidJSON: 1,
+			ToolCallsCount:     cfg.toolCalls,
+			ToolCallsValidJSON: cfg.toolCalls,
+			ErrorCategory:      cfg.errorCategory,
 		},
 		{
 			TurnIndex:          1,
@@ -74,7 +112,7 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 			Role:               proxy.TurnRolePrimary,
 			APIEndpoint:        "/v1/responses",
 			ProtocolMode:       proxy.ProtocolModeNativeResponses,
-			HTTPStatus:         200,
+			HTTPStatus:         httpStatus,
 			TTFTMS:             f64p(210.0),
 			TotalMS:            f64p(6100.0),
 			PromptTokens:       i64p(160000),
@@ -82,12 +120,16 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 			CompletionTokens:   i64p(240),
 			ClientDecodeTPS:    f64p(40.0),
 			CommonPrefixRatio:  f64p(0.96),
-			ToolCallsCount:     1,
-			ToolCallsValidJSON: 1,
+			ToolCallsCount:     cfg.toolCalls,
+			ToolCallsValidJSON: cfg.toolCalls,
+			ErrorCategory:      cfg.errorCategory,
 		},
 	}
+	if cfg.noTurns {
+		turns = nil
+	}
 	verif := agentbench.VerificationResult{
-		Passed:      true,
+		Passed:      cfg.verifPassed,
 		PassedCount: 3,
 		TotalCount:  4,
 		Score:       0.75,
@@ -95,8 +137,35 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 			{ID: "a1", Passed: true, Message: "ok"},
 			{ID: "a2", Passed: true, Message: "ok"},
 			{ID: "a3", Passed: true, Message: "ok"},
-			{ID: "a4", Passed: false, Message: "fail"},
+			{ID: "a4", Passed: false, Message: "assertion failed"},
 		},
+	}
+	if cfg.allPass {
+		verif = agentbench.VerificationResult{
+			Passed:      true,
+			PassedCount: 4,
+			TotalCount:  4,
+			Score:       1.0,
+			Assertions: []agentbench.AssertionResult{
+				{ID: "a1", Passed: true, Message: "ok"},
+				{ID: "a2", Passed: true, Message: "ok"},
+				{ID: "a3", Passed: true, Message: "ok"},
+				{ID: "a4", Passed: true, Message: "ok"},
+			},
+		}
+	} else if cfg.zeroPass {
+		verif = agentbench.VerificationResult{
+			Passed:      false,
+			PassedCount: 0,
+			TotalCount:  4,
+			Score:       0,
+			Assertions: []agentbench.AssertionResult{
+				{ID: "a1", Passed: false, Message: "failed"},
+				{ID: "a2", Passed: false, Message: "failed"},
+				{ID: "a3", Passed: false, Message: "failed"},
+				{ID: "a4", Passed: false, Message: "failed"},
+			},
+		}
 	}
 	writeJSON := func(name string, v any) {
 		raw, err := json.Marshal(v)
@@ -114,10 +183,14 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 		tb = append(tb, line...)
 		tb = append(tb, '\n')
 	}
-	_ = os.WriteFile(filepath.Join(runDir, "turns.jsonl"), tb, 0o600)
+	if err := os.WriteFile(filepath.Join(runDir, "turns.jsonl"), tb, 0o600); err != nil {
+		t.Fatalf("write turns.jsonl: %v", err)
+	}
 	writeJSON("verification.json", verif)
-	_ = os.WriteFile(filepath.Join(runDir, "telemetry.jsonl"),
-		[]byte(`{"metric_name":"service_rss","value":4294967296}`+"\n"+`{"metric_name":"service_gpu_memory","value":8589934592}`+"\n"), 0o600)
+	if err := os.WriteFile(filepath.Join(runDir, "telemetry.jsonl"),
+		[]byte(`{"metric_name":"service_rss","value":4294967296}`+"\n"+`{"metric_name":"service_gpu_memory","value":8589934592}`+"\n"), 0o600); err != nil {
+		t.Fatalf("write telemetry.jsonl: %v", err)
+	}
 
 	files := map[string]map[string]any{}
 	for _, name := range []string{"run.json", "turns.jsonl", "verification.json", "telemetry.jsonl"} {
@@ -131,7 +204,7 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 		"schema_version":          agentbench.SchemaVersion,
 		"evidence_layout_version": 1,
 		"kind":                    agentbench.ManifestKind,
-		"run_id":                  "agent-comm-01",
+		"run_id":                  runID,
 		"sealed":                  true,
 		"sealed_at":               "2026-04-01T00:02:01Z",
 		"files":                   files,
@@ -226,33 +299,13 @@ func TestProjectAgentInteractionRunContractAndTamperRejection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			badDir := filepath.Join(tmp, tc.name)
-			writeAgentRunDirFixture(t, badDir)
-			runRaw, err := os.ReadFile(filepath.Join(badDir, "run.json"))
-			if err != nil {
-				t.Fatalf("read run.json: %v", err)
-			}
-			var runObj map[string]any
-			if err := json.Unmarshal(runRaw, &runObj); err != nil {
-				t.Fatalf("unmarshal run.json: %v", err)
-			}
-			runObj["run_id"] = tc.runID
-			scObj := runObj["scenario"].(map[string]any)
-			scObj["id"] = tc.scenarioID
-			scObj["version"] = tc.version
-			patchedRun, _ := json.Marshal(runObj)
-			if err := os.WriteFile(filepath.Join(badDir, "run.json"), patchedRun, 0o600); err != nil {
-				t.Fatalf("write run.json: %v", err)
-			}
-			mRaw, _ := os.ReadFile(filepath.Join(badDir, "manifest.json"))
-			var mObj map[string]any
-			_ = json.Unmarshal(mRaw, &mObj)
-			mObj["run_id"] = tc.runID
-			sha, sz, _ := evidence.SHA256File(filepath.Join(badDir, "run.json"))
-			mObj["files"].(map[string]any)["run.json"] = map[string]any{"sha256": sha, "bytes": sz}
-			patchedM, _ := json.Marshal(mObj)
-			if err := os.WriteFile(filepath.Join(badDir, "manifest.json"), patchedM, 0o600); err != nil {
-				t.Fatalf("write manifest.json: %v", err)
-			}
+			writeAgentRunFixture(t, badDir, agentFixtureOpts{
+				runID:           tc.runID,
+				scenarioID:      tc.scenarioID,
+				scenarioVersion: tc.version,
+				toolCalls:       1,
+				verifPassed:     true,
+			})
 			if _, err := ProjectRunDir(badDir, opts); err == nil {
 				t.Fatalf("ProjectRunDir(%s) unexpectedly accepted retired/v1 run", tc.name)
 			}

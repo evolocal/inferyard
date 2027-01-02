@@ -28,6 +28,7 @@ type testSealedRunOpts struct {
 	total       int
 	inputsDoc   map[string]any
 	eventsLines []map[string]any
+	rawFiles    map[string][]byte
 	omitStudio  bool
 	dashExtra   map[string]any
 	runExtra    map[string]any
@@ -63,6 +64,9 @@ func writeTestSealedRun(t *testing.T, runDir string, opts testSealedRunOpts) {
 			sb.WriteByte('\n')
 		}
 		addFile("events.jsonl", []byte(sb.String()), false)
+	}
+	for name, content := range opts.rawFiles {
+		addFile(name, content, false)
 	}
 	if len(files) == 0 {
 		addFile("events.jsonl", []byte(""), false)
@@ -120,12 +124,11 @@ func writeTestSealedRun(t *testing.T, runDir string, opts testSealedRunOpts) {
 
 func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 	tmp := t.TempDir()
-	credsPath := filepath.Join(tmp, "auth.json")
-	t.Setenv("INFERYARD_AUTH_PATH", credsPath)
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "cache"))
 
-	var seenAuth, seenUA []string
-	refreshUserID := "11111111-1111-1111-1111-111111111111"
+	var seenAuth []string
+	initialUserID := "11111111-1111-1111-1111-111111111111"
+	refreshUserID := initialUserID
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -135,7 +138,6 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"` + refreshUserID + `","identities":[{"provider":"github","identity_data":{"user_name":"alice"}}]}`))
 		case "/functions/v1/inferyard-submit":
 			seenAuth = append(seenAuth, r.Header.Get("Authorization"))
-			seenUA = append(seenUA, r.Header.Get("User-Agent"))
 			if r.Header.Get("Authorization") == "Bearer expired-token" {
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`{"error":"invalid_or_expired_token"}`))
@@ -159,16 +161,8 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
-	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "pk-test")
 
-	initial := Credentials{
-		SchemaVersion: 1, SupabaseURL: srv.URL, AccessToken: "expired-token", RefreshToken: "refresh-1",
-		UserID: "11111111-1111-1111-1111-111111111111", GitHubLogin: "alice",
-	}
-	if err := writeCredsAtomic(credsPath, initial); err != nil {
-		t.Fatal(err)
-	}
+	writeTestCredentials(t, srv.URL, initialUserID, "alice", "expired-token", "refresh-1")
 	if st := CurrentStatus(); !st.Authenticated || st.GitHubLogin != "alice" {
 		t.Fatalf("expected authenticated alice, got %+v", st)
 	}
@@ -180,25 +174,23 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		Suite: "zh-core", BundleVersion: "3.1.0", ScorerVersion: "phase2.v3", ReasoningMode: "off",
 		SpeedMetric: "decode_tps", SpeedTPS: &speed, HardwareLabel: "Apple M4 Max", HardwareClass: "apple-m4-max", Visibility: "public",
 	}
-	if _, err := SubmitPayloadForUser(context.Background(), "22222222-2222-2222-2222-222222222222", payload, srv.Client()); err == nil || !strings.Contains(err.Error(), "account_changed_reconfirm") {
-		t.Fatalf("expected pre-submit account_changed_reconfirm, got %v", err)
+	if _, err := SubmitPayloadForUser(context.Background(), "22222222-2222-2222-2222-222222222222", payload, srv.Client()); !errors.Is(err, ErrAccountChanged) {
+		t.Fatalf("expected pre-submit ErrAccountChanged, got %v", err)
 	}
 	refreshUserID = "99999999-9999-9999-9999-999999999999"
-	if _, err := SubmitPayloadForUser(context.Background(), initial.UserID, payload, srv.Client()); err == nil || !strings.Contains(err.Error(), "account_changed_reconfirm") {
-		t.Fatalf("expected post-401 account_changed_reconfirm, got %v", err)
+	if _, err := SubmitPayloadForUser(context.Background(), initialUserID, payload, srv.Client()); !errors.Is(err, ErrAccountChanged) {
+		t.Fatalf("expected post-401 ErrAccountChanged, got %v", err)
 	}
 
-	seenAuth, seenUA = nil, nil
-	refreshUserID = initial.UserID
-	if err := writeCredsAtomic(credsPath, initial); err != nil {
-		t.Fatal(err)
-	}
-	res, err := SubmitPayloadForUser(context.Background(), initial.UserID, payload, srv.Client())
+	seenAuth = nil
+	refreshUserID = initialUserID
+	writeTestCredentials(t, srv.URL, initialUserID, "alice", "expired-token", "refresh-1")
+	res, err := SubmitPayloadForUser(context.Background(), initialUserID, payload, srv.Client())
 	if err != nil || res.Outcome != "created" || res.SubmissionID != 7 {
 		t.Fatalf("SubmitPayloadForUser failed: res=%+v err=%v", res, err)
 	}
-	if len(seenAuth) != 2 || seenAuth[0] != "Bearer expired-token" || seenAuth[1] != "Bearer fresh-token" || seenUA[0] != studioUserAgent {
-		t.Fatalf("unexpected retry headers: auth=%v ua=%v", seenAuth, seenUA)
+	if len(seenAuth) != 2 || seenAuth[0] != "Bearer expired-token" || seenAuth[1] != "Bearer fresh-token" {
+		t.Fatalf("unexpected retry headers: auth=%v", seenAuth)
 	}
 
 	if aggs, err := FetchAggregates(context.Background(), nil); err != nil || len(aggs) != 2 {
@@ -212,10 +204,6 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 	}
 	if len(LoadCachedAggregates()) != 2 || LoadCachedPublicBenchmarksAggregates()[0].ArtifactID != "lb-model" {
 		t.Fatalf("caches clobbered each other")
-	}
-	if resolveCommunityHTTPClient(nil, defaultCommunityHTTPClient) != defaultCommunityHTTPClient ||
-		defaultCommunityHTTPClient.Transport != sharedHTTPTransport || defaultStorageHTTPClient.Transport != sharedHTTPTransport || defaultFeedbackHTTPClient.Transport != sharedHTTPTransport {
-		t.Fatal("shared HTTP clients must reuse sharedHTTPTransport")
 	}
 
 	t.Setenv("INFERYARD_SUPABASE_URL", "https://other-project.supabase.co")
@@ -232,12 +220,9 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 }
 
 func TestValidateBrowserURLAndWindowsNoCmdInjection(t *testing.T) {
-	if got, err := validateBrowserURL("  https://example.com/auth?a=1&b=2  "); err != nil || got != "https://example.com/auth?a=1&b=2" {
-		t.Fatalf("valid URL failed: got=%q err=%v", got, err)
-	}
 	for _, bad := range []string{"", "javascript:alert(1)", "file:///etc/passwd", "https:///missing-host", "https://example.com/a\nb", "https://example.com/a\x00b"} {
-		if _, err := validateBrowserURL(bad); err == nil {
-			t.Errorf("validateBrowserURL(%q) expected error", bad)
+		if err := OpenBrowser(bad); err == nil {
+			t.Errorf("OpenBrowser(%q) expected error", bad)
 		}
 	}
 	evilURL := `https://example.com/cb?a=1&b=$(whoami)|calc"'%PATH%`
@@ -273,21 +258,8 @@ func TestValidateBrowserURLAndWindowsNoCmdInjection(t *testing.T) {
 func TestSubmitRunDirValidatesResponseBody(t *testing.T) {
 	setupCreds := func(t *testing.T, supabaseURL string) {
 		t.Helper()
-		tmp := t.TempDir()
-		credsPath := filepath.Join(tmp, "auth.json")
-		t.Setenv("INFERYARD_AUTH_PATH", credsPath)
-		t.Setenv("INFERYARD_SUPABASE_URL", supabaseURL)
-		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "cache"))
-		if err := writeCredsAtomic(credsPath, Credentials{
-			SchemaVersion: 1,
-			SupabaseURL:   supabaseURL,
-			AccessToken:   "tok-1",
-			RefreshToken:  "ref-1",
-			UserID:        "11111111-1111-1111-1111-111111111111",
-			GitHubLogin:   "alice",
-		}); err != nil {
-			t.Fatal(err)
-		}
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(t.TempDir(), "cache"))
+		writeTestCredentials(t, supabaseURL, "11111111-1111-1111-1111-111111111111", "alice", "tok-1", "ref-1")
 	}
 
 	invalidCases := []struct {

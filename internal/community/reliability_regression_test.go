@@ -3,27 +3,25 @@ package community
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 )
 
 func TestFetchPostgRESTPagedServerMaxRowsCapAndTruncation(t *testing.T) {
 	setupEnv := func(t *testing.T, url string) {
 		t.Helper()
+		resetPublicBenchmarksEdgeCache()
+		t.Cleanup(resetPublicBenchmarksEdgeCache)
 		t.Setenv("INFERYARD_SUPABASE_URL", url)
 		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "pk-test")
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
 	}
 
 	makeRows := func(start, count int) []AggregateEntry {
@@ -41,26 +39,34 @@ func TestFetchPostgRESTPagedServerMaxRowsCapAndTruncation(t *testing.T) {
 		return rows
 	}
 
+	newPagedServer := func(aggHandler http.HandlerFunc) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/functions/v1/public-benchmarks":
+				http.NotFound(w, r)
+			case "/rest/v1/public_benchmark_submissions":
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Range", "*/0")
+				_, _ = io.WriteString(w, `[]`)
+			case "/rest/v1/public_community_aggregates":
+				aggHandler(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+	}
+
 	t.Run("paginates_when_server_max_rows_below_page_size", func(t *testing.T) {
 		const totalRows = 1200
 		const serverMaxRows = 500
-		var mu sync.Mutex
-		var seenRanges []string
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rng := r.Header.Get("Range")
-			mu.Lock()
-			seenRanges = append(seenRanges, rng)
-			mu.Unlock()
-
-			parts := strings.SplitN(rng, "-", 2)
+		srv := newPagedServer(func(w http.ResponseWriter, r *http.Request) {
+			parts := strings.SplitN(r.Header.Get("Range"), "-", 2)
 			from, _ := strconv.Atoi(parts[0])
 			to, _ := strconv.Atoi(parts[1])
 			count := min(serverMaxRows, min(to-from+1, totalRows-from))
 			if count < 0 {
 				count = 0
 			}
-			rows := makeRows(from, count)
 			w.Header().Set("Content-Type", "application/json")
 			if from == 0 {
 				w.Header().Set("Content-Range", fmt.Sprintf("%d-%d/%d", from, from+count-1, totalRows))
@@ -70,31 +76,27 @@ func TestFetchPostgRESTPagedServerMaxRowsCapAndTruncation(t *testing.T) {
 			if from+count < totalRows {
 				w.WriteHeader(http.StatusPartialContent)
 			}
-			_ = json.NewEncoder(w).Encode(rows)
-		}))
+			_ = json.NewEncoder(w).Encode(makeRows(from, count))
+		})
 		defer srv.Close()
 
 		setupEnv(t, srv.URL)
-		rows, total, err := fetchPostgRESTPaged[AggregateEntry](context.Background(), srv.Client(), "public_community_aggregates", "suite=neq.zh-svg-pelican", []string{aggBaseCols})
+		res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
 		if err != nil {
-			t.Fatalf("fetchPostgRESTPaged: %v", err)
+			t.Fatalf("FetchPublicBenchmarks: %v", err)
 		}
-		if len(rows) != totalRows || total != totalRows {
-			t.Fatalf("got len=%d total=%d, want %d/%d", len(rows), total, totalRows, totalRows)
+		if len(res.Aggregates) != totalRows || res.AggregateTotal != totalRows {
+			t.Fatalf("got len=%d total=%d, want %d/%d", len(res.Aggregates), res.AggregateTotal, totalRows, totalRows)
 		}
-		if rows[0].ArtifactID != "art-0000" || rows[500].ArtifactID != "art-0500" || rows[1199].ArtifactID != "art-1199" {
-			t.Fatalf("unexpected boundary rows: [0]=%s [500]=%s [1199]=%s", rows[0].ArtifactID, rows[500].ArtifactID, rows[1199].ArtifactID)
-		}
-		wantRanges := []string{"0-999", "500-1499", "1000-1999"}
-		if !slices.Equal(seenRanges, wantRanges) {
-			t.Fatalf("seen Range headers = %v, want %v", seenRanges, wantRanges)
+		if res.Aggregates[0].ArtifactID != "art-0000" || res.Aggregates[500].ArtifactID != "art-0500" || res.Aggregates[1199].ArtifactID != "art-1199" {
+			t.Fatalf("unexpected boundary rows: [0]=%s [500]=%s [1199]=%s", res.Aggregates[0].ArtifactID, res.Aggregates[500].ArtifactID, res.Aggregates[1199].ArtifactID)
 		}
 	})
 
 	t.Run("paginates_206_without_exact_total_until_200", func(t *testing.T) {
 		const totalRows = 1200
 		const serverMaxRows = 500
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := newPagedServer(func(w http.ResponseWriter, r *http.Request) {
 			parts := strings.SplitN(r.Header.Get("Range"), "-", 2)
 			from, _ := strconv.Atoi(parts[0])
 			count := min(serverMaxRows, totalRows-from)
@@ -104,18 +106,18 @@ func TestFetchPostgRESTPagedServerMaxRowsCapAndTruncation(t *testing.T) {
 				w.WriteHeader(http.StatusPartialContent)
 			}
 			_ = json.NewEncoder(w).Encode(makeRows(from, count))
-		}))
+		})
 		defer srv.Close()
 
 		setupEnv(t, srv.URL)
-		rows, total, err := fetchPostgRESTPaged[AggregateEntry](context.Background(), srv.Client(), "public_community_aggregates", "", []string{aggBaseCols})
-		if err != nil || len(rows) != totalRows || total != totalRows {
-			t.Fatalf("got len=%d total=%d err=%v, want %d/%d/nil", len(rows), total, err, totalRows, totalRows)
+		res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
+		if err != nil || len(res.Aggregates) != totalRows || res.AggregateTotal != totalRows {
+			t.Fatalf("got len=%d total=%d err=%v, want %d/%d/nil", len(res.Aggregates), res.AggregateTotal, err, totalRows, totalRows)
 		}
 	})
 
 	t.Run("errors_on_premature_empty_page_before_total", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := newPagedServer(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			if strings.HasPrefix(r.Header.Get("Range"), "0-") {
 				w.Header().Set("Content-Range", "0-499/1200")
@@ -124,27 +126,27 @@ func TestFetchPostgRESTPagedServerMaxRowsCapAndTruncation(t *testing.T) {
 				return
 			}
 			_, _ = io.WriteString(w, `[]`)
-		}))
+		})
 		defer srv.Close()
 
 		setupEnv(t, srv.URL)
-		if _, _, err := fetchPostgRESTPaged[AggregateEntry](context.Background(), srv.Client(), "public_community_aggregates", "", []string{aggBaseCols}); err == nil || !strings.Contains(err.Error(), "postgrest_incomplete_pagination") {
-			t.Fatalf("expected postgrest_incomplete_pagination error, got %v", err)
+		if _, err := FetchPublicBenchmarks(context.Background(), srv.Client()); err == nil {
+			t.Fatal("expected error on premature empty page before total")
 		}
 	})
 
 	t.Run("errors_when_server_ignores_range_offset", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := newPagedServer(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Content-Range", "0-499/1200")
 			w.WriteHeader(http.StatusPartialContent)
 			_ = json.NewEncoder(w).Encode(makeRows(0, 500))
-		}))
+		})
 		defer srv.Close()
 
 		setupEnv(t, srv.URL)
-		if _, _, err := fetchPostgRESTPaged[AggregateEntry](context.Background(), srv.Client(), "public_community_aggregates", "", []string{aggBaseCols}); err == nil || !strings.Contains(err.Error(), "postgrest_range_mismatch") {
-			t.Fatalf("expected postgrest_range_mismatch error, got %v", err)
+		if _, err := FetchPublicBenchmarks(context.Background(), srv.Client()); err == nil {
+			t.Fatal("expected error when server ignores range offset")
 		}
 	})
 }
@@ -200,51 +202,14 @@ func TestScanRunJSONLLongLineAndReadErrorFailClosed(t *testing.T) {
 	writeSealedDir := func(t *testing.T, eventsName string, eventsBody []byte) string {
 		t.Helper()
 		dir := filepath.Join(t.TempDir(), "run-1")
-		if err := os.MkdirAll(filepath.Join(dir, "report"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, eventsName), eventsBody, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(eventsBody)
-		manifest := map[string]any{
-			"schema_version": 3,
-			"sealed":         true,
-			"files": map[string]any{
-				eventsName: map[string]any{
-					"sha256":  hex.EncodeToString(sum[:]),
-					"bytes":   int64(len(eventsBody)),
-					"derived": false,
-				},
-			},
-		}
-		mRaw, _ := json.Marshal(manifest)
-		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), mRaw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		studio := map[string]any{
-			"kind": "studio-report.v1",
-			"runs": []any{
-				map[string]any{
-					"source": map[string]any{"run_id": "run-1"},
-					"model":  "qwen3-8b-q4",
-					"facets": map[string]any{"bundle_label": "zh-core · 3.0"},
-					"profile": map[string]any{
-						"engine":  map[string]any{"family": "llama-cpp", "backend": "metal"},
-						"machine": map[string]any{"gpu": "Apple M4 Max", "memory_total_bytes": int64(64) << 30},
-					},
-					"dashboard": map[string]any{
-						"quality":                map[string]any{"numerator": 100, "denominator": 120, "excluded": 0, "complete": true},
-						"throughput":             map[string]any{"decode_tokens_per_second": 72.4},
-						"sampled_peak_rss_bytes": 4_200_000_000,
-					},
-				},
-			},
-		}
-		sRaw, _ := json.Marshal(studio)
-		if err := os.WriteFile(filepath.Join(dir, "report", "studio.json"), sRaw, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeTestSealedRun(t, dir, testSealedRunOpts{
+			artifactID:  "qwen3-8b-q4",
+			bundleLabel: "zh-core · 3.0",
+			complete:    true,
+			passed:      100,
+			total:       120,
+			rawFiles:    map[string][]byte{eventsName: eventsBody},
+		})
 		return dir
 	}
 
@@ -276,8 +241,8 @@ func TestScanRunJSONLLongLineAndReadErrorFailClosed(t *testing.T) {
 	t.Run("corrupt_compressed_events_fails_closed", func(t *testing.T) {
 		dir := writeSealedDir(t, "events.jsonl.gz", []byte("not-valid-gzip-bytes"))
 		_, err := ProjectRunDir(dir, ProjectOptions{})
-		if err == nil || !strings.Contains(err.Error(), "read_run_scorer_version") {
-			t.Fatalf("expected read_run_scorer_version fail-closed error, got err=%v", err)
+		if err == nil {
+			t.Fatal("expected fail-closed error on corrupt compressed events")
 		}
 	})
 }

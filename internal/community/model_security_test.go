@@ -73,6 +73,26 @@ func TestSubmitRejectsSecurityOverrideAndBlockedAdvisory(t *testing.T) {
 	if _, err := SubmitPayloadForUser(context.Background(), "", advisoryPayload, &http.Client{}); err == nil || !strings.Contains(err.Error(), modelguard.ErrorCodeBlocked) {
 		t.Fatalf("expected SubmitPayloadForUser to reject denylisted advisory model with %s, got %v", modelguard.ErrorCodeBlocked, err)
 	}
+
+	for name, raw := range map[string]string{
+		"security_override_nested": `{"a":{"b":{"security":{"override":true}}}}`,
+		"security_sec_override":    `{"items":[{"security":{"security_override":true}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			nestedDir := filepath.Join(tmp, name)
+			writeTestSealedRun(t, nestedDir, testSealedRunOpts{complete: true})
+			if err := os.WriteFile(filepath.Join(nestedDir, "preparation.json"), []byte(raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ProjectRunDir(nestedDir, ProjectOptions{Visibility: "public"})
+			if err != nil || !got.SecurityOverride {
+				t.Fatalf("ProjectRunDir(%s) = (override=%v, err=%v), want true/nil", name, got.SecurityOverride, err)
+			}
+			if _, err := SubmitRunDir(context.Background(), nestedDir, ProjectOptions{Visibility: "public"}, true, &http.Client{}); err == nil || !strings.Contains(err.Error(), ErrorCodeSecurityOverrideNotAllowed) {
+				t.Fatalf("SubmitRunDir(%s) = %v, want %s", name, err, ErrorCodeSecurityOverrideNotAllowed)
+			}
+		})
+	}
 }
 
 func TestSubmitPayloadForUserBlocksActiveAdvisoryAndAllowsRevoked(t *testing.T) {

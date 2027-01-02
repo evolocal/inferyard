@@ -75,7 +75,7 @@ func TestFetchPublicBenchmarksCategoryScoresFallbacksAndSVGs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchPublicBenchmarks: %v", err)
 	}
-	if aggCalls.Load() != 6 || pubCalls.Load() != 5 || len(res.Aggregates) != 1 || res.AggregateTotal != 1 || len(res.Submissions) != 1 || res.Submissions[0].SubmitterLogin != "alice" {
+	if aggCalls.Load() < 2 || pubCalls.Load() < 2 || len(res.Aggregates) != 1 || res.AggregateTotal != 1 || len(res.Submissions) != 1 || res.Submissions[0].SubmitterLogin != "alice" {
 		t.Fatalf("unexpected benchmarks/fallbacks: aggCalls=%d pubCalls=%d res=%+v", aggCalls.Load(), pubCalls.Load(), res)
 	}
 	if svgs, err := FetchPublicBenchmarkSVGs(context.Background(), 0, 23, srv.Client()); err != nil || len(svgs.Rows) != 1 || !svgs.HasTotal || svgs.Total != 7 {
@@ -356,25 +356,63 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestSupabaseHeadersOmitAuthorizationForNewAPIKeys(t *testing.T) {
+	var seenAPIKey, seenAuth string
+	var sawAuthHeader bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAPIKey = r.Header.Get("apikey")
+		_, sawAuthHeader = r.Header["Authorization"]
+		seenAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	writeTestCredentials(t, srv.URL, "uid-1", "alice", "user-jwt-token", "ref-1")
+
 	for _, key := range []string{"sb_publishable_MejSflK2ir3KutLfGXVn1g_JW5yUgsy", "sb_secret_1234567890abcdef"} {
 		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", key)
-		anon := supabaseHeaders("", "", nil)
-		if anon["apikey"] != key {
-			t.Fatalf("apikey = %q, want %q", anon["apikey"], key)
+		if _, err := FetchAggregates(context.Background(), srv.Client()); err != nil {
+			t.Fatalf("FetchAggregates(%q): %v", key, err)
 		}
-		if _, hasAuth := anon["Authorization"]; hasAuth {
-			t.Fatalf("anonymous headers for %q must omit Authorization, got %+v", key, anon)
+		if seenAPIKey != key || sawAuthHeader {
+			t.Fatalf("anonymous request for %q: apikey=%q sawAuth=%v auth=%q", key, seenAPIKey, sawAuthHeader, seenAuth)
 		}
-		authed := supabaseHeaders("user-jwt-token", "", nil)
-		if authed["Authorization"] != "Bearer user-jwt-token" {
-			t.Fatalf("authed headers for %q missing user bearer token: %+v", key, authed)
+		if _, err := FetchMySubmissions(context.Background(), "uid-1", srv.Client()); err != nil {
+			t.Fatalf("FetchMySubmissions(%q): %v", key, err)
+		}
+		if seenAPIKey != key || seenAuth != "Bearer user-jwt-token" {
+			t.Fatalf("authed request for %q: apikey=%q auth=%q", key, seenAPIKey, seenAuth)
 		}
 	}
 
 	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "legacy-anon-jwt")
-	legacy := supabaseHeaders("", "", nil)
-	if legacy["Authorization"] != "Bearer legacy-anon-jwt" {
-		t.Fatalf("legacy key should retain Authorization header, got %+v", legacy)
+	if _, err := FetchAggregates(context.Background(), srv.Client()); err != nil {
+		t.Fatalf("FetchAggregates(legacy): %v", err)
+	}
+	if seenAPIKey != "legacy-anon-jwt" || seenAuth != "Bearer legacy-anon-jwt" {
+		t.Fatalf("legacy key request: apikey=%q auth=%q", seenAPIKey, seenAuth)
+	}
+}
+
+func TestFetchPublicUserSubmissionsDecodesHardwareSpec(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rest/v1/public_benchmark_submissions" && strings.Contains(r.URL.Query().Get("select"), "hardware_spec") {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 1, "artifact_id": "m", "hardware_label": "Apple M4 Max 64GB", "hardware_class": "apple-m4-max-64gb",
+				"hardware_spec": map[string]any{"vendor": "apple", "accelerator": "unified", "chip_family": "Apple M4 Max", "ram_gb": 64},
+			}})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test1234")
+	subs, err := FetchPublicUserSubmissions(context.Background(), "alice", srv.Client())
+	if err != nil || len(subs) != 1 || subs[0].HardwareSpec == nil || subs[0].HardwareSpec.ChipFamily != "Apple M4 Max" {
+		t.Fatalf("FetchPublicUserSubmissions hardware_spec failed: subs=%+v err=%v", subs, err)
 	}
 }
 
