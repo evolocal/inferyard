@@ -35,6 +35,7 @@ type refreshFlight struct {
 	failedAccessToken string
 	supabaseURL       string
 	creds             *Credentials
+	exchanged         bool
 	err               error
 }
 
@@ -164,25 +165,28 @@ func refreshTokenIfStale(ctx context.Context, failedAccessToken string, client *
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	path := AuthCredentialsPath()
 	key := filepath.Clean(path)
 	cfg := currentAuthEndpointConfig()
 
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		flight, joined := authRefreshFlights.joinOrStart(key, path, failedAccessToken, cfg, ctx, client)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-flight.done:
 		}
-		if joined && attempt == 0 {
-			if flight.supabaseURL != cfg.supabaseURL {
+		if joined {
+			if attempt == 0 && flight.supabaseURL != cfg.supabaseURL {
 				continue
 			}
-			if flight.err == nil && flight.creds != nil && failedAccessToken != "" &&
+			if flight.err == nil && failedAccessToken == "" && !flight.exchanged {
+				continue
+			}
+			if attempt == 0 && flight.err == nil && flight.creds != nil && failedAccessToken != "" &&
 				flight.creds.AccessToken == failedAccessToken &&
 				flight.failedAccessToken != failedAccessToken {
 				continue
@@ -190,7 +194,6 @@ func refreshTokenIfStale(ctx context.Context, failedAccessToken string, client *
 		}
 		return cloneCredentials(flight.creds), flight.err
 	}
-	return nil, ErrNotAuthenticated
 }
 
 func (g *refreshFlightGroup) joinOrStart(key, path, failedAccessToken string, cfg authEndpointConfig, parentCtx context.Context, client *http.Client) (*refreshFlight, bool) {
@@ -211,9 +214,11 @@ func (g *refreshFlightGroup) joinOrStart(key, path, failedAccessToken string, cf
 	go func() {
 		defer cancel()
 		var creds *Credentials
+		var exchanged bool
 		var err error
 		defer func() {
 			flight.creds = creds
+			flight.exchanged = exchanged
 			flight.err = err
 			g.mu.Lock()
 			if g.flights[key] == flight {
@@ -222,7 +227,7 @@ func (g *refreshFlightGroup) joinOrStart(key, path, failedAccessToken string, cf
 			g.mu.Unlock()
 			close(flight.done)
 		}()
-		creds, err = executeTokenRefresh(refreshCtx, path, failedAccessToken, cfg, client)
+		creds, exchanged, err = executeTokenRefresh(refreshCtx, path, failedAccessToken, cfg, client)
 	}()
 	return flight, false
 }
@@ -307,8 +312,9 @@ func persistRefreshedUserLocked(path string, cfg authEndpointConfig, expectedPai
 	return out, err
 }
 
-func executeTokenRefresh(ctx context.Context, path, failedAccessToken string, cfg authEndpointConfig, client *http.Client) (*Credentials, error) {
+func executeTokenRefresh(ctx context.Context, path, failedAccessToken string, cfg authEndpointConfig, client *http.Client) (*Credentials, bool, error) {
 	var result *Credentials
+	var exchanged bool
 	err := withCredentialsLockContext(ctx, refreshLockPath(path), func() error {
 		cur, err := readCredentialsLocked(path, cfg.supabaseURL)
 		if err != nil {
@@ -318,13 +324,14 @@ func executeTokenRefresh(ctx context.Context, path, failedAccessToken string, cf
 			result = cur
 			return nil
 		}
-		if cur.RefreshToken == "" {
+		if strings.TrimSpace(cur.RefreshToken) == "" {
 			return ErrNotAuthenticated
 		}
 		pair, err := exchangeTokenPair(ctx, client, cfg, "refresh_token", map[string]string{"refresh_token": cur.RefreshToken})
 		if err != nil {
 			return err
 		}
+		exchanged = true
 		persisted, superseded, err := persistRotatedTokensLocked(path, cfg, cur, pair)
 		if err != nil {
 			return err
@@ -335,8 +342,12 @@ func executeTokenRefresh(ctx context.Context, path, failedAccessToken string, cf
 		}
 		user, uErr := fetchAuthUser(ctx, client, cfg, pair.accessToken)
 		if uErr != nil {
-			if persisted.UserID != "" {
-				result = persisted
+			latest, readErr := readCredentialsLocked(path, cfg.supabaseURL)
+			if readErr != nil || strings.TrimSpace(latest.RefreshToken) == "" {
+				return ErrNotAuthenticated
+			}
+			if latest.UserID != persisted.UserID || latest.AccessToken != persisted.AccessToken || latest.UserID != "" {
+				result = latest
 				return nil
 			}
 			return uErr
@@ -348,5 +359,5 @@ func executeTokenRefresh(ctx context.Context, path, failedAccessToken string, cf
 		result = updated
 		return nil
 	})
-	return result, err
+	return result, exchanged, err
 }
