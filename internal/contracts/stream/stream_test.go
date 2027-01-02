@@ -30,7 +30,7 @@ func TestSSEDecoderStrictMode(t *testing.T) {
 	if err != nil || len(ev1) != 0 {
 		t.Fatalf("part1 = (%v, %v)", ev1, err)
 	}
-	ev2, err := dec.Feed([]byte("\xb8\xad\r\ndata:  spaced\r\n:comment\r\n\r\ndata:\n\n"))
+	ev2, err := dec.Feed([]byte("\xb8\xad\r\ndata:  spaced\r\n:comment\r\n\r\ndata\r\n\r\ndata:\n\n"))
 	if err != nil {
 		t.Fatalf("part2 err: %v", err)
 	}

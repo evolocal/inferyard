@@ -230,7 +230,7 @@ func (d *SSEDecoder) acceptLine(line string) (SSEEvent, bool, error) {
 		d.eventName = strings.TrimPrefix(line[6:], " ")
 		return SSEEvent{}, false, nil
 	}
-	if d.invalidField == "" {
+	if !d.strictEOF && d.invalidField == "" {
 		if line == "data" {
 			d.dataLines = append(d.dataLines, "")
 		} else if line == "event" {
