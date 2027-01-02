@@ -66,54 +66,6 @@ type DeepLinkLaunchTarget struct {
 	Tuning         *LaunchTuning
 }
 
-func (t DeepLinkLaunchTarget) LaunchConfig() *LaunchConfig {
-	cfg := &LaunchConfig{
-		StartupArgs:    slices.Clone(t.ExtraArgs),
-		GPULayers:      t.GPULayers,
-		Threads:        t.Threads,
-		Formal:         t.Formal,
-		MemoryOverride: t.MemoryOverride,
-		Env:            t.Env,
-		RequestParams:  t.RequestParams,
-		Tuning:         t.Tuning,
-	}
-	if t.ContextSize > 0 {
-		v := t.ContextSize
-		cfg.ContextSize = &v
-	}
-	return SanitizeLaunchConfig(cfg)
-}
-
-var (
-	modelPathFlags = map[string]bool{
-		"-m": true, "--model": true, "--model-path": true, "--model-dir": true, "--weights": true,
-	}
-	configPathFlags = map[string]bool{
-		"--config": true,
-	}
-	mmprojPathFlags = map[string]bool{
-		"--mmproj": true,
-	}
-	dropLocalPathFlags = map[string]bool{
-		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--lora": true,
-		"--cache-dir": true, "--chat-template": true, "--chat-template-file": true,
-		"--serve-record": true, "-md": true, "--model-draft": true, "--draft-model": true, "--ple": true, "--ple-gguf": true,
-	}
-	portOrHostFlags = map[string]bool{
-		"--port": true, "-p": true, "--host": true, "-h": true,
-	}
-	ctxFlags = map[string]bool{
-		"-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
-		"--max-context": true, "--max-ctx": true,
-	}
-	gpuLayerFlags = map[string]bool{
-		"--n-gpu-layers": true, "-ngl": true, "--gpu-layers": true,
-	}
-	threadFlags = map[string]bool{
-		"--threads": true, "-t": true,
-	}
-)
-
 func hasControlRunes(s string) bool {
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f {
@@ -166,76 +118,11 @@ func SanitizeLaunchCommand(argv []string) []string {
 			return nil
 		}
 	}
-	out := make([]string, 0, min(len(safe), MaxLaunchCommandTokens))
-	for i := 0; i < len(safe) && len(out) < MaxLaunchCommandTokens; i++ {
-		tok := strings.TrimSpace(safe[i])
-		if tok == "" || len(tok) > MaxLaunchTokenLen || hasControlRunes(tok) {
-			continue
-		}
-		if i == 0 {
-			if bin := sanitizeBinaryToken(tok); bin != "" {
-				out = append(out, bin)
-			}
-			continue
-		}
-		key, val, hasEq := strings.Cut(tok, "=")
-		lowKey := strings.ToLower(key)
-		if dropLocalPathFlags[lowKey] {
-			if !hasEq && i+1 < len(safe) {
-				i++
-			}
-			continue
-		}
-		if portOrHostFlags[lowKey] {
-			if !hasEq && i+1 < len(safe) {
-				i++
-			}
-			continue
-		}
-		if configPathFlags[lowKey] || modelPathFlags[lowKey] || mmprojPathFlags[lowKey] {
-			placeholder := "<model>"
-			if configPathFlags[lowKey] {
-				placeholder = "<config>"
-			} else if mmprojPathFlags[lowKey] {
-				placeholder = "<mmproj>"
-			}
-			if hasEq {
-				if looksLikeLocalPath(val) {
-					out = append(out, key+"="+placeholder)
-				} else {
-					out = append(out, tok)
-				}
-			} else {
-				out = append(out, tok)
-				if i+1 < len(safe) && len(out) < MaxLaunchCommandTokens {
-					next := strings.TrimSpace(safe[i+1])
-					if looksLikeLocalPath(next) {
-						out = append(out, placeholder)
-					} else if next != "" && len(next) <= MaxLaunchTokenLen && !hasControlRunes(next) {
-						out = append(out, next)
-					}
-					i++
-				}
-			}
-			continue
-		}
-		if isServerPyScriptToken(tok) {
-			out = append(out, "serve/server.py")
-			continue
-		}
-		if hasEq && looksLikeLocalPath(val) {
-			continue
-		}
-		if looksLikeLocalPath(tok) {
-			out = append(out, "<model>")
-			continue
-		}
-		out = append(out, tok)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return scanLaunchTokens(safe, launchTokenScanOptions{
+		commandTemplate:    true,
+		maxTokens:          MaxLaunchCommandTokens,
+		enforceTokenBounds: true,
+	}).tokens
 }
 
 func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
@@ -245,12 +132,6 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 	out := &LaunchConfig{Formal: cfg.Formal, MemoryOverride: cfg.MemoryOverride}
 	if len(cfg.Command) > 0 {
 		out.Command = SanitizeLaunchCommand(cfg.Command)
-	}
-	if len(cfg.StartupArgs) > 0 {
-		filtered := sanitizeLaunchStartupArgs(cfg.StartupArgs)
-		if len(filtered) > 0 {
-			out.StartupArgs = filtered
-		}
 	}
 	if cfg.ContextSize != nil && *cfg.ContextSize >= 1 && *cfg.ContextSize <= 10_000_000 {
 		v := *cfg.ContextSize
@@ -263,6 +144,12 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 	if cfg.Threads != nil && *cfg.Threads >= 1 && *cfg.Threads <= 4096 {
 		v := *cfg.Threads
 		out.Threads = &v
+	}
+	if len(cfg.StartupArgs) > 0 {
+		filtered := sanitizeLaunchStartupArgs(cfg.StartupArgs, out.GPULayers != nil, out.Threads != nil)
+		if len(filtered) > 0 {
+			out.StartupArgs = filtered
+		}
 	}
 	out.Env = sanitizeLaunchEnv(cfg.Env)
 	out.RequestParams = sanitizeLaunchRequestParams(cfg.RequestParams)
@@ -311,11 +198,7 @@ func stripDriverSubcommandPrefix(family string, args []string) []string {
 }
 
 func BuildLaunchConfigFromStartupArgs(engineName string, command, startupArgs []string, ctxSize *int64) *LaunchConfig {
-	return BuildLaunchConfigFromRunEngine(engineName, command, startupArgs, "", ctxSize)
-}
-
-func BuildLaunchConfigFromRunEngine(engineName string, command, startupArgs []string, runtimeConfigPath string, ctxSize *int64) *LaunchConfig {
-	return BuildLaunchConfigFromRunEngineWithTuning(engineName, command, startupArgs, runtimeConfigPath, ctxSize, nil)
+	return BuildLaunchConfigFromRunEngineWithTuning(engineName, command, startupArgs, "", ctxSize, nil)
 }
 
 func BuildLaunchConfigFromRunEngineWithTuning(engineName string, command, startupArgs []string, runtimeConfigPath string, ctxSize *int64, engineTuning map[string]any) *LaunchConfig {
@@ -328,87 +211,19 @@ func BuildLaunchConfigFromRunEngineWithTuning(engineName string, command, startu
 		source = command[1:]
 	}
 	source = stripDriverSubcommandPrefix(engineName, source)
-	var extra []string
-	for i := 0; i < len(source); i++ {
-		tok := strings.TrimSpace(source[i])
-		if tok == "" {
-			continue
-		}
-		key, val, hasEq := strings.Cut(tok, "=")
-		lowKey := strings.ToLower(key)
-		nextVal := func() (string, bool) {
-			if hasEq {
-				return val, true
-			}
-			if i+1 < len(source) {
-				i++
-				return strings.TrimSpace(source[i]), true
-			}
-			return "", false
-		}
-		switch {
-		case ctxFlags[lowKey]:
-			if vStr, ok := nextVal(); ok {
-				if n, err := strconv.ParseInt(vStr, 10, 64); err == nil && n > 0 && cfg.ContextSize == nil {
-					cfg.ContextSize = &n
-				}
-			}
-		case gpuLayerFlags[lowKey]:
-			if vStr, ok := nextVal(); ok {
-				if n, err := strconv.Atoi(vStr); err == nil {
-					cfg.GPULayers = &n
-				}
-			}
-		case threadFlags[lowKey]:
-			if vStr, ok := nextVal(); ok {
-				if n, err := strconv.Atoi(vStr); err == nil {
-					cfg.Threads = &n
-				}
-			}
-		case lowKey == "--weights":
-			if hasEq {
-				if !looksLikeLocalPath(val) {
-					extra = append(extra, tok)
-				}
-			} else if i+1 < len(source) {
-				next := strings.TrimSpace(source[i+1])
-				i++
-				if next != "" && !looksLikeLocalPath(next) {
-					extra = append(extra, tok, next)
-				}
-			}
-		case mmprojPathFlags[lowKey]:
-			if hasEq {
-				if looksLikeLocalPath(val) {
-					extra = append(extra, key+"=<mmproj>")
-				} else if val != "" && !isLaunchCredentialToken(val) {
-					extra = append(extra, tok)
-				}
-			} else if i+1 < len(source) {
-				next := strings.TrimSpace(source[i+1])
-				i++
-				if looksLikeLocalPath(next) {
-					extra = append(extra, tok, "<mmproj>")
-				} else if next != "" && !isLaunchCredentialToken(next) {
-					extra = append(extra, tok, next)
-				}
-			}
-		case modelPathFlags[lowKey], configPathFlags[lowKey], portOrHostFlags[lowKey], dropLocalPathFlags[lowKey]:
-			if !hasEq && i+1 < len(source) {
-				i++
-			}
-		case isLaunchCredentialFlag(lowKey):
-			if !hasEq && i+1 < len(source) {
-				i++
-			}
-		default:
-			if !isLaunchCredentialToken(tok) && !isServerPyScriptToken(tok) && !looksLikeLocalPath(tok) && !(hasEq && looksLikeLocalPath(val)) {
-				extra = append(extra, tok)
-			}
-		}
+	scanned := scanLaunchTokens(source, launchTokenScanOptions{
+		keepNonPathWeights: true,
+		extractContext:     true,
+		extractGPULayers:   true,
+		extractThreads:     true,
+	})
+	if cfg.ContextSize == nil {
+		cfg.ContextSize = scanned.contextSize
 	}
-	if len(extra) > 0 {
-		cfg.StartupArgs = extra
+	cfg.GPULayers = scanned.gpuLayers
+	cfg.Threads = scanned.threads
+	if len(scanned.tokens) > 0 {
+		cfg.StartupArgs = scanned.tokens
 	}
 	if tune := extractLaunchTuningFromMap(engineTuning); tune != nil {
 		cfg.Tuning = tune

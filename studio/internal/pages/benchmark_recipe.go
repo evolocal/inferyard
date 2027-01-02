@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -83,7 +84,7 @@ func (s *viewState) applyBenchmarkDeepLinkTarget(target community.DeepLinkBenchm
 	}
 
 	suite := inferyard.CanonicalBundleName(strings.ToLower(strings.TrimSpace(target.Suite)))
-	if suite == community.AgentInteractionSuite {
+	if suite == agentbench.SuiteID {
 		w := s.ensureAgentBenchWorkspace()
 		w.selected, w.sweep, w.typeTab, w.typeTabSeen = true, false, 1, 1
 		if target.ContextSize > 0 && inferyard.ValidAgentContextTier(int(target.ContextSize)) {

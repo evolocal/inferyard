@@ -2,11 +2,9 @@ package community
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -84,41 +82,6 @@ func ParseLaunchDeepLink(rawURL string) (DeepLinkLaunchTarget, error) {
 	return target, nil
 }
 
-func BuildLaunchDeepLink(target DeepLinkLaunchTarget) string {
-	q := url.Values{}
-	if id := strings.TrimSpace(target.ArtifactID); id != "" {
-		q.Set("artifact_id", id)
-	}
-	if title := strings.TrimSpace(target.Title); title != "" {
-		q.Set("title", title)
-	}
-	if eng := strings.ToLower(strings.TrimSpace(target.Engine)); eng != "" {
-		q.Set("engine", eng)
-	}
-	if target.ContextSize > 0 {
-		q.Set("context_size", strconv.FormatInt(target.ContextSize, 10))
-	}
-	if target.GPULayers != nil {
-		q.Set("gpu_layers", strconv.Itoa(*target.GPULayers))
-	}
-	if target.Threads != nil {
-		q.Set("threads", strconv.Itoa(*target.Threads))
-	}
-	if target.Formal {
-		q.Set("formal", "1")
-	}
-	if target.MemoryOverride {
-		q.Set("memory_override", "1")
-	}
-	for _, arg := range target.ExtraArgs {
-		if trimmed := strings.TrimSpace(arg); trimmed != "" {
-			q.Add("arg", trimmed)
-		}
-	}
-	appendDeepLinkTuningFields(q, target)
-	return "inferyard://launch?" + q.Encode()
-}
-
 func parseDeepLinkTuningFields(q url.Values, target *DeepLinkLaunchTarget) error {
 	if rawEnvs := q["env"]; len(rawEnvs) > 0 {
 		if len(rawEnvs) > MaxLaunchEnvEntries {
@@ -172,11 +135,6 @@ func parseDeepLinkTuningFields(q url.Values, target *DeepLinkLaunchTarget) error
 	return nil
 }
 
-func needsDeepLinkStringPrefix(s string) bool {
-	return s == "true" || s == "false" || strings.HasPrefix(s, deepLinkStringPrefix) ||
-		deepLinkIntRe.MatchString(s) || deepLinkFloatRe.MatchString(s)
-}
-
 func parseDeepLinkScalar(raw string) (any, bool) {
 	t := strings.TrimSpace(raw)
 	if t == "" {
@@ -202,40 +160,4 @@ func parseDeepLinkScalar(raw string) (any, bool) {
 		}
 	}
 	return sanitizeLaunchReqValue(t)
-}
-
-func appendDeepLinkTuningFields(q url.Values, target DeepLinkLaunchTarget) {
-	if env := sanitizeLaunchEnv(target.Env); len(env) > 0 {
-		keys := make([]string, 0, len(env))
-		for k := range env {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			q.Add("env", k+"="+env[k])
-		}
-	}
-	if reqs := sanitizeLaunchRequestParams(target.RequestParams); len(reqs) > 0 {
-		keys := make([]string, 0, len(reqs))
-		for k := range reqs {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			encoded := fmt.Sprint(reqs[k])
-			if s, ok := reqs[k].(string); ok && needsDeepLinkStringPrefix(s) {
-				encoded = deepLinkStringPrefix + s
-			}
-			q.Add("req_param", k+"="+encoded)
-		}
-	}
-	if tune := sanitizeLaunchTuning(target.Tuning); tune != nil {
-		q.Set("tune_source", tune.Source)
-		if tune.AnswerClass != "" {
-			q.Set("tune_class", tune.AnswerClass)
-		}
-		if tune.Mode != "" {
-			q.Set("tune_mode", tune.Mode)
-		}
-	}
 }

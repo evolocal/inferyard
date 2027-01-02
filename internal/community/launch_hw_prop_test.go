@@ -354,7 +354,7 @@ func TestPropLaunchDeepLinkRoundTripAndRejection(t *testing.T) {
 			},
 		}
 
-		raw := BuildLaunchDeepLink(want)
+		raw := buildLaunchDeepLink(want)
 		got, err := ParseLaunchDeepLink(raw)
 		if err != nil {
 			t.Fatalf("ParseLaunchDeepLink(%q) failed: %v", raw, err)

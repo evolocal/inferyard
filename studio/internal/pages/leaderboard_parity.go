@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"inferyard/internal/community"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/modelguard"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -23,7 +23,7 @@ func isVisionSuite(raw string) bool {
 
 func isAgentInteractionSuite(raw string) bool {
 	low := strings.ToLower(strings.TrimSpace(raw))
-	return low == community.AgentInteractionSuite || inferyard.CanonicalBundleName(low) == community.AgentInteractionSuite
+	return low == agentbench.SuiteID || inferyard.CanonicalBundleName(low) == agentbench.SuiteID
 }
 
 func isLeaderboardRowBlockedBySecurity(r leaderboardRow) bool {

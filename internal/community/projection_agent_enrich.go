@@ -232,7 +232,7 @@ func (e *agentRunEnrichment) applyFrozenConfigJSON(raw []byte) {
 		return
 	}
 	e.engineFamily = cmp.Or(e.engineFamily, strings.TrimSpace(cfg.Engine.Family))
-	e.engineAdapter = cmp.Or(e.engineAdapter, strings.TrimSpace(cfg.Engine.Adapter), strings.TrimSpace(cfg.Engine.Name))
+	e.engineAdapter = cmp.Or(e.engineAdapter, strings.TrimSpace(cfg.Engine.Adapter))
 	e.backend = cmp.Or(e.backend, strings.TrimSpace(cfg.Engine.Backend))
 	if m := normalizeReasoningOption(cfg.Generation.ReasoningMode); m != "" {
 		e.reasoningMode = cmp.Or(e.reasoningMode, m)

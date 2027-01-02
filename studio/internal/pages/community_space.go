@@ -152,7 +152,7 @@ func classifyCommunityErrorKey(raw string) string {
 		return "err.network_timeout"
 	case strings.Contains(low, "canceled"), strings.Contains(low, "cancelled"):
 		return "err.cancelled"
-	case strings.Contains(low, "401"), strings.Contains(low, "403"), strings.Contains(low, "not_authenticated"), strings.Contains(low, "auth_expired"), strings.Contains(low, "token_refresh_failed"), strings.Contains(low, "oauth_"), strings.Contains(low, "invalid_token"):
+	case strings.Contains(low, "401"), strings.Contains(low, "403"), strings.Contains(low, "not_authenticated"), strings.Contains(low, "auth_expired"), strings.Contains(low, "refresh_token_failed"), strings.Contains(low, "oauth_"), strings.Contains(low, "invalid_token"):
 		return "err.auth_required"
 	case strings.Contains(low, "429"), strings.Contains(low, "rate_limit"):
 		return "err.rate_limited"

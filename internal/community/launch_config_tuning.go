@@ -290,63 +290,22 @@ func buildRuntimeConfigLaunchConfig(engineName string, command, startupArgs []st
 	if len(source) == 0 && len(command) > 1 {
 		source = command[1:]
 	}
+	scanned := scanLaunchTokens(source, launchTokenScanOptions{
+		extractContext:    true,
+		extractConfigPath: true,
+		dropEngineFlag:    true,
+	})
+	if cfg.ContextSize == nil {
+		cfg.ContextSize = scanned.contextSize
+	}
 	cfgPath := strings.TrimSpace(runtimeConfigPath)
-	var cleanServerFlags []string
-	for i := 0; i < len(source); i++ {
-		tok := strings.TrimSpace(source[i])
-		if tok == "" || isServerPyScriptToken(tok) {
-			continue
-		}
-		key, val, hasEq := strings.Cut(tok, "=")
-		lowKey := strings.ToLower(key)
-		nextVal := func() (string, bool) {
-			if hasEq {
-				return val, true
-			}
-			if i+1 < len(source) {
-				i++
-				return strings.TrimSpace(source[i]), true
-			}
-			return "", false
-		}
-		switch {
-		case configPathFlags[lowKey]:
-			if vStr, ok := nextVal(); ok && cfgPath == "" && vStr != "<config>" {
-				cfgPath = vStr
-			}
-		case lowKey == "--engine":
-			_, _ = nextVal()
-		case ctxFlags[lowKey]:
-			if vStr, ok := nextVal(); ok && cfg.ContextSize == nil {
-				if n, err := strconv.ParseInt(vStr, 10, 64); err == nil && n > 0 {
-					cfg.ContextSize = &n
-				}
-			}
-		case portOrHostFlags[lowKey], modelPathFlags[lowKey], dropLocalPathFlags[lowKey]:
-			_, _ = nextVal()
-		case isLaunchCredentialFlag(lowKey):
-			_, _ = nextVal()
-		default:
-			if !isLaunchCredentialToken(tok) && !looksLikeLocalPath(tok) {
-				cleanServerFlags = append(cleanServerFlags, tok)
-			}
-		}
+	if cfgPath == "" {
+		cfgPath = scanned.configPath
 	}
 	if cfgPath == "" && len(command) > 1 {
-		for i := 1; i < len(command); i++ {
-			key, val, hasEq := strings.Cut(strings.TrimSpace(command[i]), "=")
-			if configPathFlags[strings.ToLower(key)] {
-				if hasEq {
-					if val != "<config>" {
-						cfgPath = val
-					}
-				} else if i+1 < len(command) && strings.TrimSpace(command[i+1]) != "<config>" {
-					cfgPath = strings.TrimSpace(command[i+1])
-				}
-				break
-			}
-		}
+		cfgPath = scanLaunchTokens(command[1:], launchTokenScanOptions{extractConfigPath: true}).configPath
 	}
+	cleanServerFlags := scanned.tokens
 
 	if det, ok := engine.DetectionOf(engineName); ok && len(det.CommandPreviewPrefix) > 0 {
 		cmd := slices.Clone(det.CommandPreviewPrefix)

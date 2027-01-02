@@ -161,7 +161,7 @@ func TestLeaderboardParitySmokeSecurityAndTrackBadgesHeadless(t *testing.T) {
 	lb.submissions = []community.PublicSubmission{
 		{
 			ID: 1, ArtifactID: "qwen3-32b-q4", ModelTitle: "Qwen3 32B Agent", ModelQuantization: "Q4_K_M",
-			Engine: "llama.cpp", Backend: "metal", Suite: community.AgentInteractionSuite, BundleVersion: "1.0.0",
+			Engine: "llama.cpp", Backend: "metal", Suite: agentbench.SuiteID, BundleVersion: "1.0.0",
 			ReasoningMode: "on", SpeedTPS: ptr(41.5), PassRate: ptr(0.88), HardwareLabel: "Apple M4 Max 64GB", HardwareClass: "apple-m4-max-64gb",
 			AgentID: &agentID,
 			AgentMetrics: &agentbench.CommunityAgentMetrics{
