@@ -38,8 +38,14 @@ def main() -> int:
     engines = eng_box[0]
     cache_dir = args.cache_dir.expanduser().resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
+    uv_cache_dir = (
+        Path(raw_uv).expanduser().resolve()
+        if (raw_uv := os.environ.get("UV_CACHE_DIR", "").strip())
+        else (cache_dir / "uv-cache")
+    )
+    uv_cache_dir.mkdir(parents=True, exist_ok=True)
     try:
-        staged = stage_engines_environment(output, cli, cache_dir, engines, polystrata_installation=args.installation)
+        staged = stage_engines_environment(output, cli, cache_dir, engines, polystrata_installation=args.installation, uv_cache_dir=uv_cache_dir)
     except FileNotFoundError as exc:
         shutil.rmtree(output, ignore_errors=True)
         p.error(str(exc))
@@ -49,6 +55,8 @@ def main() -> int:
             os.environ, TEST_RUNNER_INFERYARD_ENGINES_UI_APP=str(app), TEST_RUNNER_INFERYARD_ENGINES_UI_HOME=str(staged.home),
             TEST_RUNNER_INFERYARD_ENGINES_UI_HOST_LOCK_DIR=str(staged.host_lock_dir), TEST_RUNNER_INFERYARD_ENGINES_UI_ENGINES=",".join(engines),
             TEST_RUNNER_INFERYARD_ENGINES_UI_POLYSTRATA_MODEL=staged.polystrata.model_name if staged.polystrata else "",
+            TEST_RUNNER_UV_CACHE_DIR=str(uv_cache_dir),
+            TEST_RUNNER_INFERYARD_ENGINES_UI_PATH=os.environ.get("PATH", ""),
         )
         for k in ("INFERYARD_ENGINE_UPDATE_GITHUB_API", "INFERYARD_ENGINE_UPDATE_PYPI_API"):
             if v := os.environ.get(k, "").strip():

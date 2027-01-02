@@ -15,14 +15,15 @@ on:
         description: Publish as a GitHub Draft Release and skip Cloudflare R2 publish
         type: boolean
         default: false
-      run_device_acceptance:
-        description: Run optional three-platform self-hosted native UI acceptance before publishing
-        type: boolean
-        default: false
       allow_hosted_macos_fallback:
         description: Allow falling back to GitHub-hosted macos-15 if the self-hosted macos-build runner is busy or offline
         type: boolean
         default: true
+      promote_from_run_id:
+        description: Optional completed Release workflow run ID whose verified artifacts to promote without rebuilding
+        type: string
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -36,6 +37,7 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       tag: ${{ steps.source.outputs.tag }}
       source_commit: ${{ steps.source.outputs.source_commit }}
+      promote_from_run_id: ${{ steps.promote.outputs.promote_from_run_id }}
       darwin_runner_json: ${{ steps.darwin_runner.outputs.runner_json || '"macos-15"' }}
       darwin_is_self_hosted: ${{ steps.darwin_runner.outputs.is_self_hosted || 'false' }}
     steps:
@@ -64,6 +66,16 @@ jobs:
           args=(tools/release_ci.py validate-release-source --version "$INPUT_VERSION" --source-commit "$INPUT_SOURCE_COMMIT" --out-json "$RUNNER_TEMP/release-source.json")
           if [ "$INPUT_DRAFT" = "true" ]; then args+=(--allow-existing-tag); fi
           python3 "${args[@]}"
+      - name: Validate promotion inputs
+        id: promote
+        shell: bash
+        env:
+          INPUT_PROMOTE_RUN_ID: ${{ inputs.promote_from_run_id }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          python3 tools/release_promote.py validate-promote-inputs \
+            --promote-from-run-id "$INPUT_PROMOTE_RUN_ID" \
+            --draft "$INPUT_DRAFT"
       - name: Upload resolved release source metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -73,6 +85,7 @@ jobs:
           if-no-files-found: error
       - name: Select macOS Studio runner
         id: darwin_runner
+        if: steps.promote.outputs.promote_from_run_id == ''
         shell: bash
         env:
           RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
@@ -84,6 +97,7 @@ jobs:
   studio:
     name: Studio (${{ matrix.target }})
     needs: metadata
+    if: needs.metadata.outputs.promote_from_run_id == ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     permissions:
@@ -341,127 +355,14 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  device-acceptance:
-    name: Native device acceptance (${{ matrix.target }})
-    needs: [metadata, studio]
-    if: inputs.run_device_acceptance == true
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    concurrency:
-      group: release-device-acceptance-${{ matrix.target }}
-      cancel-in-progress: false
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: darwin-arm64
-            os: [self-hosted, macOS, ARM64, macos-gui]
-          - target: linux-amd64
-            os: [self-hosted, Linux, X64]
-          - target: windows-amd64
-            os: [self-hosted, Windows, X64]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.metadata.outputs.source_commit }}
-          persist-credentials: false
-      - name: Clean stale downloaded platform assets (Unix)
-        if: matrix.target != 'windows-amd64'
-        shell: bash
-        run: rm -rf "$RUNNER_TEMP/platform-assets"
-      - name: Clean stale downloaded platform assets (Windows)
-        if: matrix.target == 'windows-amd64'
-        shell: pwsh
-        run: Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'platform-assets') -ErrorAction SilentlyContinue
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: studio-dist-${{ matrix.target }}
-          path: ${{ runner.temp }}/platform-assets
-      - name: Install missing mise tools (macOS)
-        if: matrix.target == 'darwin-arm64'
-        timeout-minutes: 5
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          missing="$(mise ls --current --missing --json)"
-          if [ "$missing" = "{}" ] || [ "$missing" = "[]" ]; then
-            echo "All mise tools already installed; skipping mise install."
-          else
-            mise install
-          fi
-      - name: Install missing mise tools (Windows)
-        if: matrix.target == 'windows-amd64'
-        timeout-minutes: 5
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $missing = (mise ls --current --missing --json | Out-String).Trim()
-          if ($missing -eq '{}' -or $missing -eq '[]') {
-            Write-Output 'All mise tools already installed; skipping mise install.'
-          } else {
-            mise install
-          }
-      - name: Run standalone native package and UI acceptance (Unix)
-        if: matrix.target != 'windows-amd64'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.metadata.outputs.version }}
-          ASSETS_DIR: ${{ runner.temp }}/platform-assets
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          if [ "$TARGET" = linux-amd64 ]; then
-            atspi_py="${LINUX_ATSPI_PYTHON:-/usr/bin/python3}"
-            if [ -x "$atspi_py" ] && "$atspi_py" -c "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi" >/dev/null 2>&1; then
-              py_cmd=("$atspi_py")
-            else
-              py_cmd=(mise exec -- python)
-            fi
-            GIO_USE_VFS=local env -u WAYLAND_DISPLAY -u DISPLAY -u GDK_BACKEND -u XDG_SESSION_TYPE \
-              -u XDG_CURRENT_DESKTOP -u HYPRLAND_INSTANCE_SIGNATURE -u GDK_SCALE -u DBUS_SESSION_BUS_ADDRESS \
-              ATSPI_DBUS_IMPLEMENTATION=dbus-daemon \
-              xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- "${py_cmd[@]}" \
-              tools/release_acceptance_platform.py --version "$VERSION" --target "$TARGET" --assets-dir "$ASSETS_DIR"
-          else
-            mise exec -- python tools/release_acceptance_platform.py \
-              --version "$VERSION" --target "$TARGET" --assets-dir "$ASSETS_DIR"
-          fi
-      - name: Run standalone native package and UI acceptance (Windows)
-        if: matrix.target == 'windows-amd64'
-        shell: pwsh
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.metadata.outputs.version }}
-          ASSETS_DIR: ${{ runner.temp }}/platform-assets
-        run: |
-          $ErrorActionPreference = 'Stop'
-          mise exec -- python tools/release_acceptance_platform.py `
-            --version $env:VERSION --target $env:TARGET --assets-dir $env:ASSETS_DIR
-      - name: Clean downloaded platform assets (Unix)
-        if: ${{ always() && matrix.target != 'windows-amd64' }}
-        shell: bash
-        run: rm -rf "$RUNNER_TEMP/platform-assets"
-      - name: Clean downloaded platform assets (Windows)
-        if: ${{ always() && matrix.target == 'windows-amd64' }}
-        shell: pwsh
-        run: Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'platform-assets') -ErrorAction SilentlyContinue
-
   publish:
     name: Publish GitHub Release & Cloudflare R2
-    needs: [metadata, studio, device-acceptance]
+    needs: [metadata, studio]
     if: >-
       !failure() &&
       !cancelled() &&
       needs.metadata.result == 'success' &&
-      needs.studio.result == 'success' &&
-      (inputs.run_device_acceptance != true || needs.device-acceptance.result == 'success')
+      (needs.metadata.outputs.promote_from_run_id != '' || needs.studio.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: github-release
@@ -470,10 +371,12 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      actions: read
     env:
       TAG: ${{ needs.metadata.outputs.tag }}
       VERSION: ${{ needs.metadata.outputs.version }}
       SOURCE_COMMIT: ${{ needs.metadata.outputs.source_commit }}
+      PROMOTE_RUN_ID: ${{ needs.metadata.outputs.promote_from_run_id }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     outputs:
@@ -483,11 +386,40 @@ jobs:
         with:
           ref: ${{ needs.metadata.outputs.source_commit }}
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Download release artifacts from current run
+        if: needs.metadata.outputs.promote_from_run_id == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: studio-dist-*
           merge-multiple: true
           path: release-assets
+      - name: Download promoted release source metadata
+        if: needs.metadata.outputs.promote_from_run_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-source
+          run-id: ${{ needs.metadata.outputs.promote_from_run_id }}
+          github-token: ${{ github.token }}
+          path: promoted-source
+      - name: Download promoted release artifacts without rebuilding
+        if: needs.metadata.outputs.promote_from_run_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: studio-dist-*
+          run-id: ${{ needs.metadata.outputs.promote_from_run_id }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: release-assets
+      - name: Verify promoted workflow run matches source and passed build/acceptance
+        if: needs.metadata.outputs.promote_from_run_id != ''
+        shell: bash
+        run: |
+          python3 tools/release_promote.py verify-promoted-run \
+            --repo "$GH_REPO" \
+            --run-id "$PROMOTE_RUN_ID" \
+            --source-json promoted-source/release-source.json \
+            --expected-version "$VERSION" \
+            --expected-source-commit "$SOURCE_COMMIT"
       - name: Generate SHA256SUMS, release notes, and latest.json
         id: manifest
         shell: bash
@@ -550,6 +482,15 @@ jobs:
             --check-downgrade \
             --incremental \
             --check-only
+      - name: Clean up stale same-tag GitHub Draft Release
+        shell: bash
+        env:
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          args=(tools/release_promote.py cleanup-stale-draft --repo "$GH_REPO" --tag "$TAG")
+          if [ "$INPUT_DRAFT" = "true" ]; then args+=(--allow-published); fi
+          python3 "${args[@]}"
       - name: Publish GitHub Release
         shell: bash
         env:

@@ -11,7 +11,8 @@ description: "Prepare, preview, or dispatch an InferYard release PR and workflow
 2. **一键自动构建与发布**：版本 PR 合入 `main` 后，在 `main` 调度[发布工作流](../../../.github/workflows/release.yml)（传入 `version` 及可选 `source_commit`，默认取 `main` HEAD）：
    - 三端并行构建 Studio/CLI/`inferyardd`、校验 `-buildvcs=true`、macOS 并发双公证并验证 DMG、Windows 验证 Inno 安装/卸载，按平台快速上传原件；
    - 自动生成 `SHA256SUMS` 与 `latest.json` → 单次 R2 容量/防降级预检（必要时自动清理超过 10 分钟的旧版本目录）→ 发布 GitHub Release 并幂等同步至 Cloudflare R2 → `post-release-verify` 校验公网 `latest.json`、CORS 响应头、`SHA256SUMS` 摘要及全量资产 `HEAD`。
-   - 需要发前试包时传 `draft=true`（发为 GitHub Draft Release 并跳过 R2）；大版本或改动 UI/远程模块时可勾选 `run_device_acceptance=true` 跑三端独立真机 UI 验收（共享 DerivedData 与引擎缓存）。
+   - 需要发前试包时传 `draft=true`（发为 GitHub Draft Release 并跳过 R2）；三端真机原生 UI 验收完全由 `hardware-train.yml` 独立承担，`release.yml` 不绑定任何自托管真机验收节点，避免离线节点阻塞发版。
+   - `draft=true` 试包确认后，正式发布传 `-f promote_from_run_id=<run_id>` 直接晋升同批构建原件，无需重新编译。发版前可运行 `mise run audit:release-readiness` 做左移就绪审计。
 
 ```sh
 gh workflow run release.yml --ref main -f version="$VERSION" -f source_commit="$SOURCE_COMMIT"

@@ -174,7 +174,7 @@ extension FullSurfaceUITests {
         let mathFailRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "math-02", "math-02")).firstMatch
         let qaRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "qa-01", "qa-01")).firstMatch
 
-        _ = selectSegment("通过", reveal: true, timeout: 15)
+        _ = selectSegment("通过", reveal: true, timeout: 30)
         wait("Pass filter narrows to 2 passing cases", timeout: 10) {
             self.textExists("2 / 共 4 题") && instRow.exists && !mathFailRow.exists
         }

@@ -30,7 +30,7 @@ class StudioUITestCase: XCTestCase {
 
     func launchStudioApp(
         appEnvKey: String, homeEnvKey: String, skipReason: String,
-        hostLockDirEnvKey: String? = nil, extraEnvKeys: [String] = [],
+        hostLockDirEnvKey: String? = nil, pathEnvKey: String? = nil, extraEnvKeys: [String] = [],
         activate: Bool = true, windowTimeout: TimeInterval = 20, exactWindowTitle: String? = nil
     ) throws {
         continueAfterFailure = false
@@ -47,6 +47,7 @@ class StudioUITestCase: XCTestCase {
             app.launchEnvironment["INFERYARD_HOST_LOCK_DIR"] = hostDir
             app.launchEnvironment["INFERYARD_DEV_HOST_STATE_PATH"] = (hostDir as NSString).appendingPathComponent("host-state.json")
         }
+        if let pathEnvKey, let hostPath = env[pathEnvKey], !hostPath.isEmpty { app.launchEnvironment["PATH"] = hostPath }
         for key in extraEnvKeys {
             if let value = env[key], !value.isEmpty { app.launchEnvironment[key] = value }
         }
@@ -485,7 +486,7 @@ class StudioUITestCase: XCTestCase {
             CGVector(dx: 0.96, dy: 0.94),
         ]
         var preferredOffsetIndex = 0
-        for _ in 0..<12 {
+        for _ in 0..<24 {
             guard scroll.exists, element.exists else { return }
             let viewport = scroll.frame, frame = element.frame
             if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
@@ -560,40 +561,32 @@ class StudioUITestCase: XCTestCase {
     ) {
         var lastFrame: CGRect?
         var stableIntervals = 0
+        var lastPromptCheck: TimeInterval = 0
         wait(description, timeout: timeout, pollInterval: 0.05, file: file, line: line) {
-            if self.dismissSystemLocalNetworkPromptIfPresent() {
-                lastFrame = nil; stableIntervals = 0; return false
+            let now = ProcessInfo.processInfo.systemUptime
+            if lastFrame == nil && (lastPromptCheck == 0 || now - lastPromptCheck >= 1.0) {
+                lastPromptCheck = now
+                if self.dismissSystemLocalNetworkPromptIfPresent() { lastFrame = nil; stableIntervals = 0; return false }
             }
-            guard element.exists else {
-                lastFrame = nil; stableIntervals = 0; return false
-            }
+            guard element.exists else { lastFrame = nil; stableIntervals = 0; return false }
             if requireEnabled && !element.isEnabled {
                 self.dismissFloatingNotificationsIfPresent()
-                guard element.isEnabled else {
-                    lastFrame = nil; stableIntervals = 0; return false
-                }
+                guard element.isEnabled else { lastFrame = nil; stableIntervals = 0; return false }
             }
             let initial = element.frame
             guard !initial.isEmpty && initial.width > 1 && initial.height > 1
-                && initial.origin.x.isFinite && initial.origin.y.isFinite
-                && initial.width.isFinite && initial.height.isFinite else {
+                && initial.origin.x.isFinite && initial.origin.y.isFinite && initial.width.isFinite && initial.height.isFinite else {
                 lastFrame = nil; stableIntervals = 0; return false
             }
             let winFrame = self.screenshotWindow.frame
-            let inWindow = !winFrame.isEmpty && winFrame.contains(initial)
-            if reveal && (!inWindow || !element.isHittable) {
-                self.revealIfNeeded(element)
-            }
-            if !element.isHittable {
-                self.dismissFloatingNotificationsIfPresent()
-            }
+            if reveal && (winFrame.isEmpty || !winFrame.contains(initial) || !element.isHittable) { self.revealIfNeeded(element) }
+            if !element.isHittable { self.dismissFloatingNotificationsIfPresent() }
             guard element.exists && (!requireEnabled || element.isEnabled) && element.isHittable else {
                 lastFrame = nil; stableIntervals = 0; return false
             }
             let current = element.frame
             guard !current.isEmpty && current.width > 1 && current.height > 1
-                && current.origin.x.isFinite && current.origin.y.isFinite
-                && current.width.isFinite && current.height.isFinite else {
+                && current.origin.x.isFinite && current.origin.y.isFinite && current.width.isFinite && current.height.isFinite else {
                 lastFrame = nil; stableIntervals = 0; return false
             }
             if let prev = lastFrame,

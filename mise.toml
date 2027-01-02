@@ -361,6 +361,10 @@ run = "python tests/ui/smoke_linux_atspi.py"
 description = "Prepare a release PR and optionally enable auto-merge and dispatch release.yml"
 run = "python tools/release.py"
 
+[tasks."audit:release-readiness"]
+description = "Run shift-left release pipeline and macOS UI acceptance readiness audit"
+run = "python tools/release_readiness_audit.py"
+
 [tasks."ops:preflight"]
 description = "Inspect latest InferYard daily CI, website deploy/CI, AUTO_HEAL issues, and 06:30 BJT curfew"
 run = "python tools/daily_ops_preflight.py"

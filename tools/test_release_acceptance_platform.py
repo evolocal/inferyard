@@ -92,15 +92,9 @@ class ReleaseAcceptancePlatformTests(unittest.TestCase):
     def test_release_and_recovery_workflow_contracts(self) -> None:
         root = Path(__file__).resolve().parents[1]
         release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        da_block = release_yml.split("\n  device-acceptance:\n", 1)[1].split("\n  publish:\n", 1)[0]
-        for token in (
-            "group: release-device-acceptance-${{ matrix.target }}",
-            "cancel-in-progress: false",
-            "shell: pwsh",
-            "GIO_USE_VFS=local",
-            "tools/release_acceptance_platform.py",
-        ):
-            self.assertIn(token, da_block)
+        self.assertNotIn("\n  device-acceptance:\n", release_yml)
+        self.assertNotIn("run_device_acceptance", release_yml)
+        self.assertNotIn("macos-gui", release_yml)
 
         recover_yml = (root / ".github/workflows/recover-release-r2.yml").read_text(encoding="utf-8")
         for token in (
@@ -110,6 +104,62 @@ class ReleaseAcceptancePlatformTests(unittest.TestCase):
             "tools/release_post_verify.py",
         ):
             self.assertIn(token, recover_yml)
+
+    def test_run_platform_acceptance_preserves_diagnostics_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            assets = root / "assets"
+            assets.mkdir()
+            diag = root / "diagnostics"
+            fake_app = root / "InferYard Studio.app"
+            fake_studio = fake_app / "Contents/MacOS/inferyard-studio"
+            fake_cli = root / "inferyard"
+            fake_daemon = root / "inferyardd"
+            fake_studio.parent.mkdir(parents=True)
+            for p in (fake_studio, fake_cli, fake_daemon):
+                p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+            from collections.abc import Iterator
+            from contextlib import contextmanager
+
+            @contextmanager
+            def fake_open(assets_arg: Path, work_arg: Path, **_: str) -> Iterator[rap.Programs]:
+                self.assertEqual(assets_arg, assets.resolve())
+                self.assertTrue(work_arg.is_dir())
+                yield rap.Programs(fake_studio, fake_cli, fake_daemon)
+
+            def fake_run(cmd: list[str], **_: Path | bool) -> subprocess.CompletedProcess[str]:
+                out_idx = cmd.index("--output-root") + 1
+                run_dir = Path(cmd[out_idx]) / "run-failed-1"
+                (run_dir / "Results.xcresult").mkdir(parents=True, exist_ok=True)
+                (run_dir / "Results.xcresult" / "Info.plist").write_text("plist", encoding="utf-8")
+                (run_dir / "xcodebuild.log").write_text("Engine mlx-lm timed out\n", encoding="utf-8")
+                (run_dir / "run.json").write_text('{"exit_code": 65}', encoding="utf-8")
+                raise subprocess.CalledProcessError(65, cmd)
+
+            with (
+                mock.patch.object(rap, "native_target", return_value="darwin-arm64"),
+                mock.patch.object(rap, "check_host_lock", return_value=None),
+                mock.patch.object(rap, "host_snapshot", return_value={}),
+                mock.patch.object(rap, "open_package", side_effect=fake_open),
+                mock.patch.object(rap, "_run_cli_checks"),
+                mock.patch.object(rap, "run_build_only", return_value=0),
+                mock.patch.object(rap.subprocess, "run", side_effect=fake_run),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    rap.run_platform_acceptance(
+                        version="0.0.82",
+                        assets_dir=assets,
+                        derived_data=root / "derived",
+                        engine_cache_dir=root / "cache",
+                        diagnostics_dir=diag,
+                    )
+
+            saved_log = diag / "engines-real-lightweight/run-failed-1/xcodebuild.log"
+            saved_xcresult = diag / "engines-real-lightweight/run-failed-1/Results.xcresult/Info.plist"
+            self.assertTrue(saved_log.is_file(), f"missing preserved log under {diag}")
+            self.assertIn("mlx-lm timed out", saved_log.read_text(encoding="utf-8"))
+            self.assertTrue(saved_xcresult.is_file(), f"missing preserved xcresult under {diag}")
 
 
 if __name__ == "__main__":
