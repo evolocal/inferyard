@@ -12,8 +12,10 @@ import (
 
 	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
+	"inferyard/internal/platforms"
 	"inferyard/internal/redaction"
 	"inferyard/internal/store"
+	"inferyard/internal/tuning"
 )
 
 var DefaultVersion = embedded.ToolVersion()
@@ -112,6 +114,8 @@ type MatrixDeps struct {
 	ExportReport   ReportExporter
 	Probes         *Probes
 	SettleDuration *time.Duration
+	ThermalSampler platforms.HostThermalSampler
+	WashoutClock   *tuning.WashoutClock
 	Version        string
 	Stderr         io.Writer
 	Now            func() time.Time

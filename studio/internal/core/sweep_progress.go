@@ -149,6 +149,7 @@ func BuildSweepLiveProgress(rec SweepRecord, activeDetail *RunTaskDetail, at tim
 	if out.TotalItems > 0 {
 		out.OverallFraction = max(0, min(1, (float64(out.FinishedItems)+itemFrac)/float64(out.TotalItems)))
 	}
+	applySweepTiebreakLiveProgress(rec, activeDetail, at, &out)
 	if rec.State != SweepStateRunning {
 		if out.RemainingItems == 0 {
 			out.EstimatedRemainingMS = ptr(int64(0))
@@ -230,6 +231,9 @@ func (s *Service) SweepProgressForRecord(rec SweepRecord) SweepLiveProgress {
 				detail = s.lookupSweepTaskDetail(rec.NodeID, taskID)
 				break
 			}
+		}
+		if detail == nil && rec.Tiebreak != nil && rec.Tiebreak.State == SweepTiebreakRunning && strings.TrimSpace(rec.Tiebreak.ActiveTaskID) != "" {
+			detail = s.lookupSweepTaskDetail(rec.NodeID, strings.TrimSpace(rec.Tiebreak.ActiveTaskID))
 		}
 	}
 	return BuildSweepLiveProgress(rec, detail, time.Now())

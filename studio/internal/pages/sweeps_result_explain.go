@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -127,11 +128,68 @@ func sweepNoiseExplanationText(exp core.SweepRecommendationExplanation) string {
 	return tr("sweep.recommend.noise_note")
 }
 
+func (v *viewState) renderSweepActiveLiveProgressRows(rec swpRec, liveProg core.SweepLiveProgress) {
+	rendered := false
+	for _, it := range rec.Items {
+		if it.Status == core.SweepItemRunning {
+			if itemLP := sweepItemLiveProgressFor(it, liveProg); itemLP != nil {
+				v.renderSweepItemLiveProgressRow(swpFmt("sweep-intra-live-%s-%d", rec.ID, it.Index), rec, it, itemLP)
+				rendered = true
+			}
+		}
+	}
+	if !rendered && liveProg.ActiveItem != nil {
+		if it, ok := rec.ItemByIndex(liveProg.ActiveItem.ItemIndex); ok {
+			v.renderSweepItemLiveProgressRow(swpFmt("sweep-tiebreak-live-%s-%d", rec.ID, it.Index), rec, it, liveProg.ActiveItem)
+		}
+	}
+}
+
+func sweepTiebreakSummaryParts(tb *core.SweepTiebreakABBA) (badgeText string, badgeKind design.StateKind, washoutText string, washoutKind design.StateKind, note string) {
+	if tb == nil || tb.State != core.SweepTiebreakDone || tb.Result == nil {
+		return "", swpSN, "", swpSN, ""
+	}
+	res := tb.Result
+	aNum, bNum := tb.ItemAIndex+1, tb.ItemBIndex+1
+	if w := res.ABBA.Washout; w != nil {
+		switch w.Status {
+		case tuning.WashoutStatusSettled:
+			washoutText, washoutKind = tr("sweep.recommend.tiebreak.washout_settled"), swpSS
+		case tuning.WashoutStatusFixedCooldown:
+			washoutText, washoutKind = tr("sweep.recommend.tiebreak.washout_fixed"), swpSN
+		default:
+			washoutText, washoutKind = tr("sweep.recommend.tiebreak.washout_unsettled"), swpSW
+		}
+	}
+	switch {
+	case res.Status == tuning.TiebreakStatusConfirmed:
+		winNum := pick(res.WinnerSide == "b", bNum, aNum)
+		badgeText, badgeKind = tr("sweep.recommend.tiebreak.confirmed_badge"), swpSS
+		key := pick(res.Flipped, "sweep.recommend.tiebreak.summary_flipped", "sweep.recommend.tiebreak.summary_confirmed")
+		note = trf(key, "a", aNum, "b", bNum, "winner", winNum)
+	case res.Status == tuning.TiebreakStatusBlocked:
+		badgeText, badgeKind = tr("sweep.recommend.tiebreak.blocked_badge"), swpSD
+		note = trf("sweep.recommend.tiebreak.summary_leaning", "a", aNum, "b", bNum)
+	default:
+		badgeText, badgeKind = tr("sweep.recommend.tiebreak.leaning_badge"), swpSW
+		switch {
+		case slices.Contains(res.Reasons, "thermal_carryover") || slices.Contains(res.Reasons, "thermal_throttled") || slices.Contains(res.Reasons, "freq_below_baseline"):
+			note = trf("sweep.recommend.tiebreak.summary_leaning_thermal", "a", aNum, "b", bNum)
+		case slices.Contains(res.Reasons, "baseline_drift"):
+			note = trf("sweep.recommend.tiebreak.summary_leaning_drift", "a", aNum, "b", bNum)
+		default:
+			note = trf("sweep.recommend.tiebreak.summary_leaning", "a", aNum, "b", bNum)
+		}
+	}
+	return badgeText, badgeKind, washoutText, washoutKind, note
+}
+
 func renderSweepWhiteBoxDeltas(exp core.SweepRecommendationExplanation) {
 	_, clr, in, rel := swpTok()
 	hasRunner := exp.RunnerUpIndex != nil
 	noiseText := sweepNoiseExplanationText(exp)
-	if !hasRunner && noiseText == "" {
+	tbBadge, tbKind, woBadge, woKind, tbNote := sweepTiebreakSummaryParts(exp.Tiebreak)
+	if !hasRunner && noiseText == "" && tbBadge == "" {
 		return
 	}
 	sunkenColumn(in.NestedY, in.NestedX, rel.Atomic, func() {
@@ -165,6 +223,13 @@ func renderSweepWhiteBoxDeltas(exp core.SweepRecommendationExplanation) {
 					smBadge(trf("sweep.recommend.delta.context", "delta", sign+formatContextTokens(absCtx)), pick(cd > 0, swpSI, swpSN), badgeOutline)
 				}
 			}).Style(fillMin0)
+		})
+		emitIf(tbBadge != "", func() {
+			hWrapCenter(rel.Tight, func() {
+				smBadge(tbBadge, tbKind, badgeSoft)
+				emitIf(woBadge != "", func() { smBadge(woBadge, woKind, badgeOutline) })
+				emitIf(tbNote != "", func() { capTxt(tbNote, clr.FgPrimary, s.Pretty(true)) })
+			}).Style(fillMin0).Key("sweep-tiebreak-summary")
 		})
 		emitIf(noiseText != "", func() {
 			capTxt(noiseText, clr.FgPrimary, s.Pretty(true)).Key("sweep-noise-explanation")

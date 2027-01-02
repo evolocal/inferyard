@@ -48,7 +48,8 @@ func SummarizeABBAWashout(
 			sum.TotalWaitedSeconds += tr.WaitedSeconds
 		}
 		sensorsAvailable = sensorsAvailable || tr.SensorsAvailable
-		if !strings.EqualFold(strings.TrimSpace(tr.FromBlock), "explore") {
+		fromBlock := strings.TrimSpace(tr.FromBlock)
+		if !strings.EqualFold(fromBlock, "explore") && !strings.EqualFold(fromBlock, "screen") {
 			anyTimedOut = anyTimedOut || tr.Status == WashoutStatusTimedOut
 			sum.MaxFreqDropPct = maxOptFloat(sum.MaxFreqDropPct, tr.FreqDropPct)
 		}

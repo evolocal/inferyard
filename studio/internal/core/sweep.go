@@ -168,9 +168,11 @@ type SweepRecord struct {
 	SmokeMinPassRate float64                `json:"smoke_min_pass_rate,omitempty"`
 	Hardware         SweepHardware          `json:"hardware"`
 	Items            []SweepItem            `json:"items"`
-	Mode             string                 `json:"mode,omitempty"`
-	Combo            *SweepCombo            `json:"combo,omitempty"`
-	Recommendation   *SweepRecommendation   `json:"recommendation,omitempty"`
+	Mode                string                 `json:"mode,omitempty"`
+	Combo               *SweepCombo            `json:"combo,omitempty"`
+	DisableTiebreakABBA bool                   `json:"disable_tiebreak_abba,omitempty"`
+	Tiebreak            *SweepTiebreakABBA     `json:"tiebreak,omitempty"`
+	Recommendation      *SweepRecommendation   `json:"recommendation,omitempty"`
 }
 type SweepStartRequest struct {
 	Base                  StandaloneStartRequest `json:"base"`
@@ -181,6 +183,7 @@ type SweepStartRequest struct {
 	SpeedFloorTPS         float64                `json:"speed_floor_tps"`
 	SmokeEnabled          bool                   `json:"smoke_enabled,omitempty"`
 	SmokeMinPassRate      float64                `json:"smoke_min_pass_rate,omitempty"`
+	DisableTiebreakABBA   bool                   `json:"disable_tiebreak_abba,omitempty"`
 	StopRunningServices   bool                   `json:"stop_running_services"`
 	ConfirmedStopServices []string               `json:"confirmed_stop_services,omitempty"`
 }
@@ -663,6 +666,9 @@ func validSweepRecord(rec SweepRecord, id string) bool {
 		slices.ContainsFunc(rec.Items, func(it SweepItem) bool { return !validSweepItem(it) }) {
 		return false
 	}
+	if !validSweepTiebreak(rec) {
+		return false
+	}
 	if r := rec.Recommendation; r != nil && r.Index != nil {
 		_, ok := rec.ItemByIndex(*r.Index)
 		return ok
@@ -812,6 +818,7 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 		}
 		if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
 			rec.State = SweepStateInterrupted
+			markSweepTiebreakInterrupted(&rec)
 		}
 	}
 	for i := range rec.Items {
@@ -865,6 +872,7 @@ func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 		seen[rec.ID] = true
 		if rec.State == SweepStateRunning && s.ActiveSweepID() != rec.ID {
 			rec.State = SweepStateInterrupted
+			markSweepTiebreakInterrupted(&rec)
 		}
 		t, _ := time.Parse(time.RFC3339Nano, rec.CreatedAt)
 		listed = append(listed, entry{rec, t})
@@ -973,7 +981,7 @@ func (s *Service) StartSweep(ctx context.Context, req SweepStartRequest) (SweepR
 			return SweepRecord{}, err
 		}
 	}
-	rec := SweepRecord{ID: uuid(), NodeID: nodeID, State: SweepStateRunning, CreatedAt: now(), Base: req.Base, Axes: req.Axes, Bundle: SweepBundle, ReasoningMode: mode, SpeedFloorTPS: req.SpeedFloorTPS, SmokeEnabled: req.SmokeEnabled, SmokeMinPassRate: req.SmokeMinPassRate}
+	rec := SweepRecord{ID: uuid(), NodeID: nodeID, State: SweepStateRunning, CreatedAt: now(), Base: req.Base, Axes: req.Axes, Bundle: SweepBundle, ReasoningMode: mode, SpeedFloorTPS: req.SpeedFloorTPS, SmokeEnabled: req.SmokeEnabled, SmokeMinPassRate: req.SmokeMinPassRate, DisableTiebreakABBA: req.DisableTiebreakABBA}
 	engines := []string{req.Base.Engine}
 	var comboReq SweepComboRequest
 	if req.Combo != nil {
@@ -1166,53 +1174,21 @@ func skipOpenSweepItems(rec *SweepRecord, from int, includeRunning, setFinished 
 	}
 }
 func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
-	target := s.sweepTargetFor(rec.NodeID)
-	for i := 0; ; i++ {
-		if ctx.Err() != nil {
-			s.finishCancelledSweep(rec, i)
-			return
-		}
-		if i == len(rec.Items) && !s.promoteSweep(target, rec) {
-			break
-		}
-		if rec.Items[i].Status != SweepItemPending && rec.Items[i].Status != SweepItemRunning {
-			continue
-		}
-		outcome := s.runSweepItem(ctx, target, rec, i)
-		if outcome != sweepItemCancelled && rec.Items[i].Status == SweepItemFailed {
-			if !target.Online() {
-				rec.Items[i].Error, outcome = Err("node_offline"), sweepItemAbort
-			} else if rec.Items[i].Error != nil && rec.Items[i].Error.Code == "dirty_service_requires_bound_recovery" {
-				rec.Items[i].Status, rec.Items[i].Error = SweepItemPending, nil
-				outcome = pick(ctx.Err() != nil, sweepItemCancelled, sweepItemAbort)
-			}
-		}
-		switch outcome {
-		case sweepItemAbort:
-			rec.State = SweepStateInterrupted
-			s.persistSweep(rec)
-			return
-		case sweepItemCancelled:
-			s.finishCancelledSweep(rec, i)
-			return
-		}
-	}
-	s.refreshSweepPairedFlips(rec)
-	rec.State = SweepStateCompleted
-	rec.Recommendation = rec.EffectiveRecommendation()
-	s.persistSweep(rec)
+	s.runSweepWithTiebreak(ctx, rec)
 }
 func (s *Service) finishCancelledSweep(rec *SweepRecord, from int) {
 	if !withMu(&s.mu, func() bool { return s.sweepUserCancelled }) {
-		if !rec.awaitingPromotion() && !slices.ContainsFunc(rec.Items, func(it SweepItem) bool { return it.Status == SweepItemPending || it.Status == SweepItemRunning }) {
+		if !rec.awaitingPromotion() && !sweepHasIncompleteTiebreak(*rec) && !slices.ContainsFunc(rec.Items, func(it SweepItem) bool { return it.Status == SweepItemPending || it.Status == SweepItemRunning }) {
 			s.refreshSweepPairedFlips(rec)
-			rec.State = SweepStateCompleted
-			rec.Recommendation = rec.EffectiveRecommendation()
+			rec.State, rec.Recommendation = SweepStateCompleted, rec.EffectiveRecommendation()
+		} else {
+			markSweepTiebreakInterrupted(rec)
 		}
 		s.persistSweep(rec)
 		return
 	}
 	skipOpenSweepItems(rec, from, true, true)
+	markSweepTiebreakCancelled(rec)
 	rec.State = SweepStateCancelled
 	s.persistSweep(rec)
 }

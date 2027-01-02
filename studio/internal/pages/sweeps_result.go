@@ -368,13 +368,7 @@ func (v *viewState) swpSummaryCard(rec swpRec) {
 			design.ApplyMaterial(ui.Column().Style(swpWFill, s.Gap(rel.Tight), s.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
 				hRow(rel.Tight, swpDo(p1, p2, p3))
 				progressBar(frac, lbl)
-				for _, it := range rec.Items {
-					if it.Status == core.SweepItemRunning {
-						if itemLP := sweepItemLiveProgressFor(it, liveProg); itemLP != nil {
-							v.renderSweepItemLiveProgressRow(swpFmt("sweep-intra-live-%s-%d", rec.ID, it.Index), rec, it, itemLP)
-						}
-					}
-				}
+				v.renderSweepActiveLiveProgressRows(rec, liveProg)
 			})
 		})
 	}
