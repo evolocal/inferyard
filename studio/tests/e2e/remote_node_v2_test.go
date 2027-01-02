@@ -689,9 +689,7 @@ func TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive(t *testing.T) {
 	if conn, dialErr := remote.DialControlV2(dialCtx, h.hub.Addr(), creds.TLSConfig); dialErr == nil {
 		defer func() { _ = conn.Close() }()
 		_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{Type: remote.ControlV2FrameHello, Data: mustJSON(remote.ControlV2Hello{NodePeerInfo: remote.NodePeerInfo{NodeID: h.node}, ProtocolVersion: remote.ProtocolVersionV2})})
-		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		_, rErr := remote.ReadControlV2Frame(conn)
-		assertNonTimeoutErr(t, "revoked v2 reconnect", rErr)
+		assertRevokedV2ReconnectClosed(t, conn)
 	}
 	_, online := h.hub.Peer(h.node)
 	require(t, !online && h.echo.isAlive(), "revoked peer re-registered=%t or echo died=%t", online, !h.echo.isAlive())
