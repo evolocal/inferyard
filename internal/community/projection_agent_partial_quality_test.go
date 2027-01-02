@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"inferyard/internal/agentbench"
@@ -21,7 +22,9 @@ type agentFixtureOpts struct {
 	cancelled      bool
 	timedOut       bool
 	errorCategory  *string
+	httpStatus     int
 	toolCalls      int
+	zeroPass       bool
 }
 
 func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFixtureOpts) {
@@ -46,7 +49,7 @@ func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFix
 		"agent":          map[string]any{"id": "dima", "display_name": "Dima", "version": "0.1.0", "protocol_mode": "native_responses", "protocol_modes_observed": []string{"native_responses"}},
 		"scenario": map[string]any{
 			"id":                         agentbench.DefaultScenarioID,
-			"version":                    "1.0.0",
+			"version":                    "2.0.0",
 			"context_tier":               agentbench.Tier200K,
 			"target_start_tokens":        131072,
 			"target_max_tokens":          196608,
@@ -62,6 +65,10 @@ func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFix
 		},
 		"execution": map[string]any{"driver_exit_code": cfg.driverExitCode, "timed_out": cfg.timedOut, "cancelled": cfg.cancelled},
 	}
+	httpStatus := cfg.httpStatus
+	if httpStatus == 0 {
+		httpStatus = 200
+	}
 	turns := []proxy.TurnRecord{
 		{
 			TurnIndex:          0,
@@ -69,7 +76,7 @@ func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFix
 			Role:               proxy.TurnRolePrimary,
 			APIEndpoint:        "/v1/responses",
 			ProtocolMode:       proxy.ProtocolModeNativeResponses,
-			HTTPStatus:         200,
+			HTTPStatus:         httpStatus,
 			TTFTMS:             f64p(11000.0),
 			TotalMS:            f64p(18000.0),
 			PromptTokens:       i64p(136000),
@@ -86,7 +93,7 @@ func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFix
 			Role:               proxy.TurnRolePrimary,
 			APIEndpoint:        "/v1/responses",
 			ProtocolMode:       proxy.ProtocolModeNativeResponses,
-			HTTPStatus:         200,
+			HTTPStatus:         httpStatus,
 			TTFTMS:             f64p(210.0),
 			TotalMS:            f64p(6100.0),
 			PromptTokens:       i64p(160000),
@@ -113,6 +120,20 @@ func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFix
 			{ID: "a3", Passed: true, Message: "ok"},
 			{ID: "a4", Passed: false, Message: "assertion failed"},
 		},
+	}
+	if cfg.zeroPass {
+		verif = agentbench.VerificationResult{
+			Passed:      false,
+			PassedCount: 0,
+			TotalCount:  4,
+			Score:       0,
+			Assertions: []agentbench.AssertionResult{
+				{ID: "a1", Passed: false, Message: "failed"},
+				{ID: "a2", Passed: false, Message: "failed"},
+				{ID: "a3", Passed: false, Message: "failed"},
+				{ID: "a4", Passed: false, Message: "failed"},
+			},
+		}
 	}
 	writeJSON := func(name string, v any) {
 		raw, err := json.Marshal(v)
@@ -205,43 +226,70 @@ func TestProjectStoreRunPreservesNonPerfectAgentInteractionQuality(t *testing.T)
 	}
 }
 
-func TestProjectStoreRunKeepsInterruptedAgentInteractionRunsPartial(t *testing.T) {
+func TestProjectAgentInteractionRejectsInterruptedErroredAndZeroPass(t *testing.T) {
 	protoErr := "invalid_json"
 	cases := []struct {
-		name       string
-		cfg        agentFixtureOpts
-		wantStatus string
-		wantStop   string
+		name             string
+		cfg              agentFixtureOpts
+		wantCompleteness string
+		wantStatus       string
+		wantStop         string
 	}{
 		{
-			name:       "cancelled",
-			cfg:        agentFixtureOpts{runID: "agent-cancelled-01", cancelled: true, toolCalls: 1},
-			wantStatus: "cancelled",
-			wantStop:   agentbench.CompletionStatusCancelled,
+			name:             "cancelled",
+			cfg:              agentFixtureOpts{runID: "agent-cancelled-01", cancelled: true, toolCalls: 1},
+			wantCompleteness: "partial",
+			wantStatus:       "cancelled",
+			wantStop:         agentbench.CompletionStatusCancelled,
 		},
 		{
-			name:       "timeout",
-			cfg:        agentFixtureOpts{runID: "agent-timeout-01", timedOut: true, toolCalls: 1},
-			wantStatus: "failed",
-			wantStop:   agentbench.CompletionStatusTimeout,
+			name:             "timeout",
+			cfg:              agentFixtureOpts{runID: "agent-timeout-01", timedOut: true, toolCalls: 1},
+			wantCompleteness: "partial",
+			wantStatus:       "failed",
+			wantStop:         agentbench.CompletionStatusTimeout,
 		},
 		{
-			name:       "tool_protocol_error",
-			cfg:        agentFixtureOpts{runID: "agent-proto-err-01", errorCategory: &protoErr, toolCalls: 0},
-			wantStatus: "failed",
-			wantStop:   agentbench.CompletionStatusToolProtocolError,
+			name:             "tool_protocol_error",
+			cfg:              agentFixtureOpts{runID: "agent-proto-err-01", errorCategory: &protoErr, toolCalls: 0},
+			wantCompleteness: "partial",
+			wantStatus:       "failed",
+			wantStop:         agentbench.CompletionStatusToolProtocolError,
 		},
 		{
-			name:       "driver_start_failure",
-			cfg:        agentFixtureOpts{runID: "agent-driver-start-fail-01", driverExitCode: -1, noTurns: true},
-			wantStatus: "failed",
-			wantStop:   agentbench.CompletionStatusTaskFailed,
+			name:             "context_overflow",
+			cfg:              agentFixtureOpts{runID: "agent-overflow-01", httpStatus: 413, toolCalls: 0},
+			wantCompleteness: "partial",
+			wantStatus:       "failed",
+			wantStop:         agentbench.CompletionStatusContextOverflow,
 		},
 		{
-			name:       "driver_nonzero_exit",
-			cfg:        agentFixtureOpts{runID: "agent-driver-exit1-01", driverExitCode: 1, toolCalls: 1},
-			wantStatus: "failed",
-			wantStop:   agentbench.CompletionStatusTaskFailed,
+			name:             "engine_error",
+			cfg:              agentFixtureOpts{runID: "agent-engine-err-01", httpStatus: 500, toolCalls: 0},
+			wantCompleteness: "partial",
+			wantStatus:       "failed",
+			wantStop:         agentbench.CompletionStatusEngineError,
+		},
+		{
+			name:             "driver_start_failure",
+			cfg:              agentFixtureOpts{runID: "agent-driver-start-fail-01", driverExitCode: -1, noTurns: true},
+			wantCompleteness: "partial",
+			wantStatus:       "failed",
+			wantStop:         agentbench.CompletionStatusTaskFailed,
+		},
+		{
+			name:             "driver_nonzero_exit",
+			cfg:              agentFixtureOpts{runID: "agent-driver-exit1-01", driverExitCode: 1, toolCalls: 1},
+			wantCompleteness: "partial",
+			wantStatus:       "failed",
+			wantStop:         agentbench.CompletionStatusTaskFailed,
+		},
+		{
+			name:             "zero_pass_task_failed",
+			cfg:              agentFixtureOpts{runID: "agent-zero-pass-01", driverExitCode: 0, toolCalls: 1, zeroPass: true},
+			wantCompleteness: "complete",
+			wantStatus:       "completed",
+			wantStop:         agentbench.CompletionStatusTaskFailed,
 		},
 	}
 
@@ -257,6 +305,10 @@ func TestProjectStoreRunKeepsInterruptedAgentInteractionRunsPartial(t *testing.T
 			runDir := filepath.Join(tmp, tc.name)
 			writeCustomPartialAgentRunFixture(t, runDir, tc.cfg)
 
+			if _, err := ProjectRunDir(runDir, opts); err == nil || !strings.Contains(err.Error(), "ineligible_agent_outcome") {
+				t.Fatalf("ProjectRunDir(%s) = %v, want ineligible_agent_outcome", tc.name, err)
+			}
+
 			wdb, err := store.OpenWorkspaceDB(filepath.Join(tmp, "ws"), store.OpenOptions{})
 			if err != nil {
 				t.Fatalf("OpenWorkspaceDB: %v", err)
@@ -267,15 +319,11 @@ func TestProjectStoreRunKeepsInterruptedAgentInteractionRunsPartial(t *testing.T
 			if err != nil {
 				t.Fatalf("BackfillAgentInteractionToStore: %v", err)
 			}
-			if rec.Completeness != "partial" || rec.Status != tc.wantStatus || rec.StopReason != tc.wantStop {
-				t.Fatalf("got completeness=%q status=%q stop_reason=%q, want partial/%s/%s", rec.Completeness, rec.Status, rec.StopReason, tc.wantStatus, tc.wantStop)
+			if rec.Completeness != tc.wantCompleteness || rec.Status != tc.wantStatus || rec.StopReason != tc.wantStop {
+				t.Fatalf("got completeness=%q status=%q stop_reason=%q, want %s/%s/%s", rec.Completeness, rec.Status, rec.StopReason, tc.wantCompleteness, tc.wantStatus, tc.wantStop)
 			}
-			sub, err := ProjectStoreRun(context.Background(), wdb, rec.RunID, opts)
-			if err != nil {
-				t.Fatalf("ProjectStoreRun: %v", err)
-			}
-			if sub.Passed != nil || sub.Total != nil || sub.PassRate != nil {
-				t.Fatalf("interrupted run %s must not project complete quality: passed=%v total=%v pass_rate=%v", tc.name, sub.Passed, sub.Total, sub.PassRate)
+			if _, err := ProjectStoreRun(context.Background(), wdb, rec.RunID, opts); err == nil || !strings.Contains(err.Error(), "ineligible_agent_outcome") {
+				t.Fatalf("ProjectStoreRun(%s) = %v, want ineligible_agent_outcome", tc.name, err)
 			}
 		})
 	}

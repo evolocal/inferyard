@@ -119,6 +119,10 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 
 	summaryJSON := compactJSONOr(res, "{}")
 	mtime := RunDirSignatureMTime(canonDir)
+	bundleVer := agentbench.BundleVersion
+	if res.Scenario != nil && strings.TrimSpace(res.Scenario.Version) != "" {
+		bundleVer = strings.TrimSpace(res.Scenario.Version)
+	}
 
 	sp := store.RunSealParams{
 		RunID:              res.RunID,
@@ -137,7 +141,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		PeakGPUMemoryBytes: peakVRAM,
 		FinishedAt:         finishedAt,
 		ScorerVersion:      scoring.ScorerVersion,
-		BundleVersion:      agentbench.BundleVersion,
+		BundleVersion:      bundleVer,
 		TelemetryIndexed:   true,
 		SummaryJSON:        summaryJSON,
 		AgentID:            agentID,
@@ -152,7 +156,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		RunPath:            canonDir,
 		RunDigest:          manifestSHA,
 		BundleID:           agentbench.SuiteID,
-		BundleVersion:      agentbench.BundleVersion,
+		BundleVersion:      bundleVer,
 		ModelName:          modelName,
 		ServedModel:        servedModel,
 		EngineName:         engineName,

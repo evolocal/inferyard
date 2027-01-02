@@ -14,8 +14,9 @@ const (
 	ProfileID         = "agent-interaction.v1"
 	ResultKind        = "agent_interaction_result.v1"
 	ManifestKind      = "agent_interaction_manifest.v1"
-	BundleVersion     = "1.0.0"
-	DefaultScenarioID = "agent-repo-debug-v1"
+	BundleVersion       = "2.0.0"
+	ScenarioIDRadixKVv2 = "agent-radix-kv-v2"
+	DefaultScenarioID   = ScenarioIDRadixKVv2
 
 	Tier128K int64 = 131072
 	Tier200K int64 = 204800
@@ -125,6 +126,7 @@ type DriverRunRequest struct {
 	DriverOptions    map[string]string
 	InitialPrompt    string
 	BinaryPath       string
+	TestRunnerBin    string
 	Timeout          time.Duration
 }
 

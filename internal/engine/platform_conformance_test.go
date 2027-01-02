@@ -172,8 +172,8 @@ func assertDriverPlatformArgs(t *testing.T, id, system, backend string, standalo
 			t.Fatalf("omlx formal missing --headless/--no-cache: %v", args)
 		}
 	case "splash":
-		if standalone && !slices.Contains(args, "--strict-thinking") {
-			t.Fatalf("splash standalone missing --strict-thinking: %v", args)
+		if !slices.Contains(args, "--strict-thinking") {
+			t.Fatalf("splash (standalone=%v) missing --strict-thinking: %v", standalone, args)
 		}
 		if !standalone && !slices.Contains(args, "--no-webui") {
 			t.Fatalf("splash formal missing --no-webui: %v", args)

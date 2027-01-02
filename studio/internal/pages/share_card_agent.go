@@ -102,27 +102,6 @@ func agentShareProtocolLabel(loc string, mode proxy.ProtocolMode) string {
 	}
 }
 
-func agentCompletionLabelFor(loc, status string) (string, design.StateKind) {
-	switch status {
-	case agentbench.CompletionStatusCompleted:
-		return l10n.T(loc, "agent_bench.status.completed"), design.StateSuccess
-	case agentbench.CompletionStatusCancelled:
-		return l10n.T(loc, "agent_bench.status.cancelled"), design.StateWarning
-	case agentbench.CompletionStatusTimeout:
-		return l10n.T(loc, "agent_bench.status.timeout"), design.StateWarning
-	case agentbench.CompletionStatusContextOverflow:
-		return l10n.T(loc, "agent_bench.status.context_overflow"), design.StateDanger
-	case agentbench.CompletionStatusToolProtocolError:
-		return l10n.T(loc, "agent_bench.status.tool_protocol_error"), design.StateDanger
-	case agentbench.CompletionStatusTaskFailed:
-		return l10n.T(loc, "agent_bench.status.task_failed"), design.StateDanger
-	case agentbench.CompletionStatusEngineError:
-		return l10n.T(loc, "agent_bench.status.engine_error"), design.StateDanger
-	default:
-		return strings.TrimSpace(status), design.StateNeutral
-	}
-}
-
 func agentStatusFromStage(st agentStage) string {
 	switch st {
 	case agentDone:
@@ -328,7 +307,7 @@ func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardS
 	ag.ProtocolLabel = agentShareProtocolLabel(loc, protoMode)
 	ag.IsBridge = protoMode == proxy.ProtocolModeResponsesToChatBridge
 	ag.CompletionStatus = status
-	ag.CompletionLabel, _ = agentCompletionLabelFor(loc, status)
+	ag.CompletionLabel, _ = agentCompletionLabelFor(loc, status, ag.PassedAssertions, ag.TotalAssertions)
 
 	sub := joinNonEmptyParts(ag.Engine, ag.AgentName, ag.ContextTierLabel)
 	return shareCardSpec{
@@ -396,12 +375,14 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 
 	agentName := cmp.Or(agentDriverLabelFor(loc, a.AgentID), a.AgentName)
 	protoLabel := cmp.Or(agentShareProtocolLabel(loc, a.ProtocolMode), a.ProtocolLabel)
-	statusLabel, statusKind := agentCompletionLabelFor(loc, a.CompletionStatus)
+	statusLabel, statusKind := agentCompletionLabelFor(loc, a.CompletionStatus, a.PassedAssertions, a.TotalAssertions)
 	if statusLabel == "" {
 		statusLabel = a.CompletionLabel
 	}
 	statusScale := colors.Neutral
 	switch statusKind {
+	case design.StateInfo:
+		statusScale = colors.Info
 	case design.StateSuccess:
 		statusScale = colors.Success
 	case design.StateWarning:
@@ -612,7 +593,7 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 			timeVal := "—"
 			if a.WallTimeS != nil || a.ModelTimeS != nil || a.AgentOverheadS != nil {
 				key := pick(portrait, "share_card.agent.spec.time_split_compact", "share_card.agent.spec.time_split")
-				timeVal = tlf(key, "wall", scFmtPtr(a.WallTimeS, "%.1f", "—"), "model", scFmtPtr(a.ModelTimeS, "%.1f", "—"), "overhead", scFmtPtr(a.AgentOverheadS, "%.1f", "—"))
+				timeVal = tlf(key, "wall", formatAgentSec(a.WallTimeS), "model", formatAgentSec(a.ModelTimeS), "overhead", formatAgentSec(a.AgentOverheadS))
 			}
 			memVal := "—"
 			switch {
@@ -630,11 +611,23 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 				{tl("agent_bench.kpi.peak_memory"), memVal},
 			}
 			ui.Box().Style(rptWFill, s.Radius(design.TokensOf().Radius.Floating), s.Background(pal.soft), border1(pal.rule.Alpha(0.65)), s.Padding(in.NestedX, in.Surface)).Children(func() {
-				scColGrid(pick(portrait, 2, 4), g.Group, 4, func(i int) {
-					vStack(g.Atomic, func() {
-						scLine(specs[i][0], 11, 500, pal.muted, false)
-						scLine(specs[i][1], pick(portrait, float32(12), float32(13)), 600, pick(specs[i][1] == "—", pal.faint, pal.ink), true, rptM0).TruncateMiddle()
-					}).Style(rptM0)
+				if portrait {
+					scColGrid(2, g.Group, 4, func(i int) {
+						vStack(g.Atomic, func() {
+							scLine(specs[i][0], 11, 500, pal.muted, false)
+							scLine(specs[i][1], 12, 600, pick(specs[i][1] == "—", pal.faint, pal.ink), true, rptM0).TruncateMiddle()
+						}).Style(rptM0)
+					})
+					return
+				}
+				weights := [4]float32{0.9, 0.7, 2.0, 1.4}
+				ui.Row().Style(rptWFill, s.Gap(g.Group), s.Align(s.Start)).Children(func() {
+					for i := range 4 {
+						vStack(g.Atomic, func() {
+							scLine(specs[i][0], 11, 500, pal.muted, false)
+							scLine(specs[i][1], 13, 600, pick(specs[i][1] == "—", pal.faint, pal.ink), true, rptM0).TruncateMiddle()
+						}).Style(s.Grow(weights[i]), s.Basis(0), rptM0)
+					}
 				})
 			})
 		}

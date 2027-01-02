@@ -20,7 +20,7 @@ func init() {
 			"drivers": optCmd("agent-bench drivers", "", handleAgentBenchDrivers),
 			"run": optCmd(
 				"agent-bench run",
-				fmt.Sprintf("agent! endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900 agent-binary allow-unsafe-model:b+", agentbench.Tier200K, agentbench.DefaultScenarioID),
+				fmt.Sprintf("agent! endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=1200 agent-binary allow-unsafe-model:b+", agentbench.Tier200K, agentbench.DefaultScenarioID),
 				handleAgentBenchRun,
 			),
 			"results": optCmd("agent-bench results", "run#%", handleAgentBenchResults),
@@ -138,7 +138,7 @@ func handleAgentBenchRun(a *parsedOpts) int {
 		}
 		runDirs = append(runDirs, runDir)
 		selectedRes, selectedDir = res, runDir
-		if res != nil && res.Metrics != nil && res.Metrics.CompletionStatus == agentbench.CompletionStatusCompleted {
+		if agentbench.IsCompleteEvaluation(res) {
 			break
 		}
 	}
@@ -151,7 +151,7 @@ func handleAgentBenchRun(a *parsedOpts) int {
 		return emitFailure(cmd, exitError, "error", "agent_bench_failed", msg, map[string]any{"detail": msg})
 	}
 
-	complete := selectedRes.Metrics != nil && selectedRes.Metrics.CompletionStatus == agentbench.CompletionStatusCompleted
+	complete := agentbench.IsCompleteEvaluation(selectedRes)
 	code := pick(complete, exitOK, exitIncomplete)
 	status := pick(complete, "finished", "incomplete")
 	comp := pick(complete, "complete", "incomplete")

@@ -124,7 +124,7 @@ func (e *NodeTrialExecutor) runAgentBenchTrial(ctx context.Context, jobDir strin
 			continue
 		}
 		selectedRes, selectedRunDir = res, runDir
-		if res != nil && res.Metrics != nil && res.Metrics.CompletionStatus == agentbench.CompletionStatusCompleted {
+		if agentbench.IsCompleteEvaluation(res) {
 			break
 		}
 	}
@@ -248,8 +248,8 @@ func ExtractAgentBenchMetrics(res *agentbench.Result) (map[string]any, bool, str
 		"agent_metrics":             agentMetricsMap,
 	}
 
-	status := strings.TrimSpace(m.CompletionStatus)
-	if status != agentbench.CompletionStatusCompleted {
+	if !agentbench.IsCompleteEvaluation(res) {
+		status := strings.TrimSpace(m.CompletionStatus)
 		if status == "" {
 			status = "agent_bench_incomplete"
 		}

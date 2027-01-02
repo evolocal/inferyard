@@ -21,14 +21,21 @@ func classifyTurnRole(
 	hasPrevPrimary bool,
 	prevPrimaryPromptTokens int64,
 	prevPrimaryReqBytes int64,
+	awaitingPostCompactionPrimary bool,
 ) TurnRole {
 	auxThreshold := max(int64(4096), targetFloor*35/100)
 	if expectTools && toolsCount == 0 {
 		if (promptTokens == nil && reqBytes < 8192) || (promptTokens != nil && *promptTokens < auxThreshold) {
 			return TurnRoleAuxiliary
 		}
+		if hasPrevPrimary {
+			return TurnRoleCompaction
+		}
 	}
 	if !hasPrevPrimary {
+		return TurnRolePrimary
+	}
+	if awaitingPostCompactionPrimary && (!expectTools || toolsCount > 0) {
 		return TurnRolePrimary
 	}
 	if promptTokens != nil && prevPrimaryPromptTokens > 0 {

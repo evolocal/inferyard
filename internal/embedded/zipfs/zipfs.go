@@ -31,6 +31,10 @@ func DefaultArchives() []ArchiveSpec {
 				"benchmarks/bundles/*.json",
 				"benchmarks/bundles/assets/zh-vision/*.png",
 				"benchmarks/agent-scenarios/*.json",
+				"benchmarks/agent-scenarios/agent-radix-kv-v2/scenario.json",
+				"benchmarks/agent-scenarios/agent-radix-kv-v2/workspace/*",
+				"benchmarks/agent-scenarios/agent-radix-kv-v2/workspace/*/*",
+				"benchmarks/agent-scenarios/agent-radix-kv-v2/holdout/*.js",
 			},
 		},
 		{

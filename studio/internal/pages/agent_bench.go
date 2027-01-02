@@ -183,23 +183,6 @@ func formatAgentTTFTMS(ms *float64) string {
 	}
 }
 
-func agentAssertionLabel(id string) string {
-	switch strings.TrimSpace(id) {
-	case "bug01_limits_fixed":
-		return tr("agent_bench.assertion.bug01_limits_fixed")
-	case "bug02_cache_key_stable":
-		return tr("agent_bench.assertion.bug02_cache_key_stable")
-	case "bug03_quota_guard_fixed":
-		return tr("agent_bench.assertion.bug03_quota_guard_fixed")
-	case "fix_summary_recorded":
-		return tr("agent_bench.assertion.fix_summary_recorded")
-	case "workspace_integrity":
-		return tr("agent_bench.assertion.workspace_integrity")
-	default:
-		return cmp.Or(strings.TrimSpace(id), "—")
-	}
-}
-
 func agentTokensKLabel(n int64) string {
 	if n <= 0 {
 		return "0K"
@@ -217,27 +200,6 @@ func agentProtocolModeLabel(mode proxy.ProtocolMode) string {
 		return tr("agent_bench.protocol.responses_to_chat_bridge")
 	default:
 		return cmp.Or(string(mode), "—")
-	}
-}
-
-func agentCompletionStatusLabel(status string) (string, bmKind) {
-	switch status {
-	case agentbench.CompletionStatusCompleted:
-		return tr("agent_bench.status.completed"), lbSSuc
-	case agentbench.CompletionStatusCancelled:
-		return tr("agent_bench.status.cancelled"), lbSWarn
-	case agentbench.CompletionStatusTimeout:
-		return tr("agent_bench.status.timeout"), lbSWarn
-	case agentbench.CompletionStatusContextOverflow:
-		return tr("agent_bench.status.context_overflow"), lbSDng
-	case agentbench.CompletionStatusToolProtocolError:
-		return tr("agent_bench.status.tool_protocol_error"), lbSDng
-	case agentbench.CompletionStatusTaskFailed:
-		return tr("agent_bench.status.task_failed"), lbSDng
-	case agentbench.CompletionStatusEngineError:
-		return tr("agent_bench.status.engine_error"), lbSDng
-	default:
-		return cmp.Or(status, "—"), lbSNeut
 	}
 }
 
@@ -1018,8 +980,8 @@ func (s *viewState) agentBenchHistoryView() {
 						metrics := agentHistoryMetricsSummary(r)
 						lbT(metrics, lbTnum, lb1Line, styleIf(metrics == "—", st.TextColor(t.Color.FgTertiary)))
 					case 4:
-						lbl, k := tr(agentStageKeys[r.stage]), agentBadgeKind(r.stage)
-						if r.stage == agentDone {
+						lbl, k := agentTaskStatusLabel(r)
+						if !r.active() && k == lbSSuc {
 							capTxt(lbl, t.Color.Success.Fg, lb1Line).Label(lbl)
 						} else {
 							inlineBadge(lbl, k, badgeOptions{Size: design.SizeSM, Style: pick(r.active(), badgeDot, badgeSoft), Live: r.active()})
@@ -1048,13 +1010,10 @@ func fmtBytesGiBPtr(v *int64) string {
 }
 
 func (s *viewState) renderAgentBenchCommunityShare(r *agentTask) {
-	if r == nil || r.nodeID != "" || r.runDir == "" || r.result == nil || !r.result.Sealed || r.result.ManifestSHA256 == nil {
+	if r == nil || r.nodeID != "" || r.runDir == "" || !isAgentBenchResultUploadEligible(r.result) {
 		return
 	}
 	manifest := strings.TrimSpace(*r.result.ManifestSHA256)
-	if manifest == "" {
-		return
-	}
 	runDir := r.runDir
 	engName := r.engine
 	if r.result.Engine != nil && r.result.Engine.Adapter != "" {
@@ -1086,17 +1045,14 @@ func (s *viewState) renderAgentBenchCommunityShare(r *agentTask) {
 func (s *viewState) agentBenchResultView() {
 	t, w, r := lbTok(), s.agentBench, s.agentBench.opened
 	rel, col := t.Space.Rel, t.Color
-	stageLbl, stageKind := tr(agentStageKeys[r.stage]), agentBadgeKind(r.stage)
-	if r.result != nil && r.result.Metrics != nil && r.result.Metrics.CompletionStatus != "" {
-		stageLbl, stageKind = agentCompletionStatusLabel(r.result.Metrics.CompletionStatus)
-	}
+	stageLbl, stageKind := agentTaskStatusLabel(r)
 	hWrap(rel.Group, func() {
 		modelIconBox(s.modelIconHint(r.model), 32, t.Radius.SM)
 		vGrow(rel.Atomic, func() {
 			truncTextMiddle(joinNonEmptyParts(r.model, r.engine, tr("common.agent_interaction")), t.Type.Body, 700, col.FgPrimary, false).Selectable()
 			hCenter(rel.Atomic, func() {
 				centeredSlot(14, 14, func() { renderAgentBrandIcon(r.agentID, 14, col.FgSecondary) })
-				truncText(joinNonEmptyParts(joinNonEmptyParts(agentDriverLabel(r.agentID), r.agentVersion), r.id), t.Type.Caption, 400, col.FgSecondary, true)
+				truncText(joinNonEmptyParts(joinNonEmptyParts(agentDriverLabel(r.agentID), r.agentVersion), r.scenario, r.id), t.Type.Caption, 400, col.FgSecondary, true)
 			}).Style(lbMin0)
 		})
 		computeBackendBadge(s.agentBenchTaskBackend(r))
@@ -1171,9 +1127,9 @@ func (s *viewState) agentBenchResultView() {
 			timeSplit := "—"
 			if m.WallTimeS != nil || m.ModelTimeS != nil || m.AgentOverheadS != nil {
 				timeSplit = trf("agent_bench.meta.time_split_val",
-					"wall", fmtFloatPtr(m.WallTimeS, "%.1f"),
-					"model", fmtFloatPtr(m.ModelTimeS, "%.1f"),
-					"overhead", fmtFloatPtr(m.AgentOverheadS, "%.1f"))
+					"wall", formatAgentSec(m.WallTimeS),
+					"model", formatAgentSec(m.ModelTimeS),
+					"overhead", formatAgentSec(m.AgentOverheadS))
 			}
 			factGrid([]factGridItem{
 				{Label: tr("agent_bench.meta.agent"), Value: joinNonEmptyParts(agentDriverLabel(m.AgentID), m.AgentVersion), Leading: func() { renderAgentBrandIcon(m.AgentID, 14, col.FgPrimary) }},

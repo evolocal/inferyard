@@ -41,7 +41,7 @@ const (
 var (
 	suiteAliases = map[string]string{
 		"zh-core-v3": "zh-core", "zh-smoke-v3": "zh-smoke", "zh-svg-pelican-v1": "zh-svg-pelican",
-		"zh-os-ops-v1": "zh-os-ops", "zh-vision-v1": "zh-vision", "agent-interaction-v1": "agent-interaction",
+		"zh-os-ops-v1": "zh-os-ops", "zh-vision-v1": "zh-vision", "agent-interaction-v1": "agent-interaction", "agent-interaction-v2": "agent-interaction",
 	}
 	scoredCategories = map[string]bool{
 		"instruction": true, "extraction": true, "qa": true, "math": true,
@@ -80,6 +80,8 @@ type StudioRunInput struct {
 	LatencyP50Ms, LatencyP95Ms                       *float64
 	CategoryScores                                   map[string]CategoryScore
 	LaunchConfig                                     *LaunchConfig
+	AgentID                                          *string
+	AgentMetrics                                     *agentbench.CommunityAgentMetrics
 }
 
 type frozenConfigPayload struct {
@@ -686,8 +688,7 @@ func buildSubmission(
 		return SubmissionPayload{}, fmt.Errorf("external_extension_not_submittable: suite %s", strings.TrimSpace(rawSuite))
 	}
 	suite := normalizeSuiteName(rawSuite)
-	wantMajor, ok := catalog.SupportedSuiteMajors()[suite]
-	if major, _, _ := strings.Cut(bver, "."); !ok || major != wantMajor {
+	if !catalog.IsSupportedSuiteBundleVersion(suite, bver) {
 		return SubmissionPayload{}, fmt.Errorf("unsupported_suite_or_bundle_version: %s@%s", suite, bver)
 	}
 	var cfg frozenConfigPayload
@@ -772,6 +773,7 @@ func buildSubmission(
 		ContextSize: ctx, HardwareLabel: hwLabel, HardwareClass: NormalizeHardwareClass(hwLabel),
 		HardwareSpec: DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
 		Visibility:   visibility, Note: note, SVGOutputs: svgOutputs, LaunchConfig: launchCfg,
+		AgentID:          in.AgentID, AgentMetrics: in.AgentMetrics,
 		SecurityOverride: in.SecurityOverride || detectRunSecurityOverride(runDir, ""),
 	}
 	if err := validateSubmissionPayload(sub); err != nil {
@@ -824,6 +826,12 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 	metrics := res.ToCommunityMetrics()
 	if metrics == nil || res.Agent == nil || strings.TrimSpace(res.Agent.ID) == "" {
 		return SubmissionPayload{}, fmt.Errorf("agent_metrics_missing")
+	}
+	if res.Scenario != nil && catalog.IsRetiredAgentScenario(res.Scenario.ID) {
+		return SubmissionPayload{}, fmt.Errorf("retired_agent_scenario: %s", strings.TrimSpace(res.Scenario.ID))
+	}
+	if !agentbench.IsCompleteEvaluation(res) {
+		return SubmissionPayload{}, fmt.Errorf("ineligible_agent_outcome: incomplete_evaluation")
 	}
 	agentID := strings.TrimSpace(res.Agent.ID)
 	metrics.AgentID = agentID
@@ -891,6 +899,10 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 	}
 
 	hwLabel := formatHardwareLabel("", "", "", nil, opts.HardwareLabel)
+	bundleVer := agentbench.BundleVersion
+	if res.Scenario != nil && strings.TrimSpace(res.Scenario.Version) != "" {
+		bundleVer = strings.TrimSpace(res.Scenario.Version)
+	}
 	agentIDCopy := agentID
 	sub := SubmissionPayload{
 		SchemaVersion:        SubmissionSchemaVersion,
@@ -904,7 +916,7 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		Engine:               engName,
 		Backend:              backend,
 		Suite:                agentbench.SuiteID,
-		BundleVersion:        agentbench.BundleVersion,
+		BundleVersion:        bundleVer,
 		ScorerVersion:        "phase2.v3",
 		ReasoningMode:        reasoning,
 		SpeedMetric:          "decode_tps",
@@ -1149,27 +1161,12 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		cats = nil
 	}
 	engineName := cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family), strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter))
-	in := StudioRunInput{
-		Diagnostic: run.Diagnostic, SecurityOverride: detectRunSecurityOverride("", run.ConfigSnapshotJSON), MemoryOverride: run.MemoryOverride || detectRunMemoryOverride("", run.ConfigSnapshotJSON), Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
-		ScorerVersion: cmp.Or(strings.TrimSpace(run.ScorerVersion), scoring.ScorerVersion),
-		ReasoningMode: cmp.Or(run.ReasoningMode, cfg.Generation.ReasoningMode),
-		EngineFamily:  cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family)),
-		EngineAdapter: cmp.Or(strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter)),
-		EngineBackend: cmp.Or(strings.TrimSpace(run.Backend), strings.TrimSpace(cfg.Engine.Backend), strings.TrimSpace(opts.Backend)),
-		MachineGPU:    cmp.Or(extractEnvironmentGPU(envSnap.GPU), strings.TrimSpace(envSnap.GPUModel), strings.TrimSpace(envSnap.GPUName)),
-		MachineCPU:    envSnap.CPUModel, MachineRAMLabel: envSnap.RAMLabel, MachineMemoryTotalBytes: memTotal,
-		ProfileHardwareLabel:  opts.HardwareLabel,
-		DecodeTokensPerSecond: run.DecodeTPS, OutputTokensPerSecond: run.OutputTPS,
-		QualityComplete: qualityComplete, QualityNumerator: qNum, QualityDenominator: qDen, CategoryScores: cats,
-		LatencyP50Ms: latP50, LatencyP95Ms: latP95, ContextSize: ctxSize,
-		LaunchConfig: BuildLaunchConfigFromRunEngineWithTuning(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctxSize, cfg.Engine.Tuning),
-	}
-	extraCands := collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo, run.ModelPath, run.ModelName, cfg.Model.DisplayName)
-	sub, err := buildSubmission(run.RunDigest, "", in, extraCands, nonNegInt64Ptr(run.PeakMemoryBytes), nonNegInt64Ptr(run.PeakGPUMemoryBytes), svgs, visibility, note, opts)
-	if err != nil {
-		return SubmissionPayload{}, err
-	}
+	var agentIDPtr *string
+	var agentMetricsPtr *agentbench.CommunityAgentMetrics
 	if suite == agentbench.SuiteID || run.IsAgentBench {
+		if !catalog.IsSupportedSuiteBundleVersion(suite, bundleVer) {
+			return SubmissionPayload{}, fmt.Errorf("unsupported_suite_or_bundle_version: %s@%s", suite, bundleVer)
+		}
 		aid := strings.TrimSpace(run.AgentID)
 		var am agentbench.CommunityAgentMetrics
 		if strings.TrimSpace(run.AgentMetricsJSON) != "" && strings.TrimSpace(run.AgentMetricsJSON) != "{}" {
@@ -1186,11 +1183,29 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 			return SubmissionPayload{}, fmt.Errorf("agent_id_missing")
 		}
 		am.AgentID = aid
-		sub.AgentID = &aid
-		sub.AgentMetrics = &am
-	} else {
-		sub.AgentID = nil
-		sub.AgentMetrics = nil
+		agentIDPtr = &aid
+		agentMetricsPtr = &am
+	}
+	in := StudioRunInput{
+		Diagnostic: run.Diagnostic, SecurityOverride: detectRunSecurityOverride("", run.ConfigSnapshotJSON), MemoryOverride: run.MemoryOverride || detectRunMemoryOverride("", run.ConfigSnapshotJSON), Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
+		ScorerVersion: cmp.Or(strings.TrimSpace(run.ScorerVersion), scoring.ScorerVersion),
+		ReasoningMode: cmp.Or(run.ReasoningMode, cfg.Generation.ReasoningMode),
+		EngineFamily:  cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family)),
+		EngineAdapter: cmp.Or(strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter)),
+		EngineBackend: cmp.Or(strings.TrimSpace(run.Backend), strings.TrimSpace(cfg.Engine.Backend), strings.TrimSpace(opts.Backend)),
+		MachineGPU:    cmp.Or(extractEnvironmentGPU(envSnap.GPU), strings.TrimSpace(envSnap.GPUModel), strings.TrimSpace(envSnap.GPUName)),
+		MachineCPU:    envSnap.CPUModel, MachineRAMLabel: envSnap.RAMLabel, MachineMemoryTotalBytes: memTotal,
+		ProfileHardwareLabel:  opts.HardwareLabel,
+		DecodeTokensPerSecond: run.DecodeTPS, OutputTokensPerSecond: run.OutputTPS,
+		QualityComplete: qualityComplete, QualityNumerator: qNum, QualityDenominator: qDen, CategoryScores: cats,
+		LatencyP50Ms: latP50, LatencyP95Ms: latP95, ContextSize: ctxSize,
+		LaunchConfig: BuildLaunchConfigFromRunEngineWithTuning(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctxSize, cfg.Engine.Tuning),
+		AgentID:      agentIDPtr, AgentMetrics: agentMetricsPtr,
+	}
+	extraCands := collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo, run.ModelPath, run.ModelName, cfg.Model.DisplayName)
+	sub, err := buildSubmission(run.RunDigest, "", in, extraCands, nonNegInt64Ptr(run.PeakMemoryBytes), nonNegInt64Ptr(run.PeakGPUMemoryBytes), svgs, visibility, note, opts)
+	if err != nil {
+		return SubmissionPayload{}, err
 	}
 	return sub, nil
 }

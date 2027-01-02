@@ -254,13 +254,13 @@ func jsonNumberAsInt64(v any) (int64, bool) {
 func buildCalibrationSample() string {
 	blocks := []string{
 		"# InferYard Calibration Sample — 混合代码、中文排障记录与结构化日志\n",
-		"```python\ndef build_cache_key(tenant_id: str, prefix_version: str, route_key: str) -> str:\n    return f\"{tenant_id}:{prefix_version}:{route_key}\"\n```\n",
-		"2026-12-24T08:12:04.118Z level=WARN module=cache_router tenant=prod-cn-east prefix_hit=0.042 reason=volatile_timestamp_in_key latency_ms=1482.6\n",
-		"排障纪要：在 128K–200K 上下文窗口下，若前缀键混入毫秒级时间戳，多轮工具调用无法命中 KV Cache，导致每轮退化为全量冷预填充。\n",
-		"```json\n{\"service\":\"inferyard-router\",\"max_retries\":3,\"retry_backoff_ms\":250,\"request_timeout_ms\":30000,\"quota\":{\"used\":48210,\"limit\":204800}}\n```\n",
+		"```js\nfunction makeBlockKey(tokens) {\n  return tokens.join(\",\");\n}\n```\n",
+		"2027-01-01T08:12:04.118Z level=WARN module=radix_cache tenant=prod-cn-east prefix_hit=0.042 reason=unpinned_ancestor_evicted latency_ms=1482.6\n",
+		"排障纪要：在 128K–256K 上下文窗口下，若共享前缀祖先页未被固定或发生原地写覆盖，多租户并发请求会出现 KV 污染与缓存失效。\n",
+		"```json\n{\"component\":\"radix-kv-scheduler\",\"totalPages\":16,\"pageSize\":4,\"maxBatchSize\":4,\"starvationTicks\":6}\n```\n",
 		"```go\nfunc isWithinBudget(used, limit int64) bool {\n\tif limit < 0 || used < 0 {\n\t\treturn false\n\t}\n\treturn used <= limit\n}\n```\n",
-		"2026-12-24T08:12:09.503Z level=ERROR module=quota_guard request_id=req_9a72c41e used=12040 limit=131072 action=reject_inverted_predicate\n",
-		"验证步骤：检查配置重试上限、前缀路由键稳定性与配额边界判断，并在修复后运行本地 POSIX 校验脚本确认全部断言通过。\n",
+		"2027-01-01T08:12:09.503Z level=ERROR module=scheduler request_id=req_9a72c41e free_pages=0 needed_pages=2 action=preempt_lowest_priority\n",
+		"验证步骤：检查分页池守恒、Radix 前缀树淘汰顺序与抢占恢复不变式，并在修复后运行本地测试脚本确认全部断言通过。\n",
 	}
 	var b strings.Builder
 	b.Grow(calibrationSampleBytes + 128)

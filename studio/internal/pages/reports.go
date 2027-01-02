@@ -581,7 +581,7 @@ func (v *viewState) renderCommunityShare(src *shareSource) {
 					secondaryActionButton(tr("settings.community.sign_in"), v.community.signingIn).Disabled(v.community.signingIn).OnClick(func() { rptWhen(!v.community.signingIn, func() { v.startCommunityGitHubSignIn(); notifyActiveView() }) })
 				case prob == "withdrawn" || prob == "account":
 					v.shareWorkspaceButton()
-				case prob == "changed" || prob == "suite" || prob == "size":
+				case prob == "changed" || prob == "suite" || prob == "size" || prob == "agent_ineligible":
 					return
 				default:
 					segmentedControl(trc("visibility_label"), &share.visibility, []design.NativeSelectOption[string]{{Value: "public", Label: trc("visibility_public"), Disabled: share.busy}, {Value: "anonymous", Label: trc("visibility_anonymous"), Disabled: share.busy}})

@@ -122,7 +122,7 @@ var (
 	DefaultBundles        = []string{DefaultBundleCore}
 	AgentInteractionTiers = []int{AgentInteractionTier128K, AgentInteractionTier200K, AgentInteractionTier256K}
 	exitStatusMap         = map[int]ExitStatus{ExitComplete: Complete, ExitBlocked: Blocked, ExitIncomplete: Incomplete, ExitToolError: Error, ExitCancelled: Cancelled}
-	bundleAliases         = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-smoke-v3": "zh-smoke", "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps, "zh-vision-v1": DefaultBundleVision, "agent-interaction-v1": AgentInteractionSuiteID}
+	bundleAliases         = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-smoke-v3": "zh-smoke", "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps, "zh-vision-v1": DefaultBundleVision, "agent-interaction-v1": AgentInteractionSuiteID, "agent-interaction-v2": AgentInteractionSuiteID}
 )
 
 func ValidAgentContextTier(c int) bool {

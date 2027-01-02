@@ -48,11 +48,12 @@ type Server struct {
 	turns                   []TurnRecord
 	protocolModes           []ProtocolMode
 	protocolModeSeen        map[ProtocolMode]struct{}
-	primaryCount            int
-	hasPrevPrimary          bool
-	prevPrimaryPromptTokens int64
-	prevPrimaryReqBytes     int64
-	prevPrimaryCanonical    []byte
+	primaryCount                  int
+	hasPrevPrimary                bool
+	awaitingPostCompactionPrimary bool
+	prevPrimaryPromptTokens       int64
+	prevPrimaryReqBytes           int64
+	prevPrimaryCanonical          []byte
 	responseHistory         map[string][]any
 	responseHistoryOrder    []string
 	turnsLogErrCount        int

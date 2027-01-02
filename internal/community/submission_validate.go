@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/catalog"
 )
 
@@ -74,6 +75,21 @@ func validateSubmissionPayload(p SubmissionPayload) error {
 	sv := strings.TrimSpace(p.ScorerVersion)
 	if !supportedScorerVersions[sv] {
 		return fmt.Errorf("unsupported_scorer_version: %s", sv)
+	}
+	if strings.TrimSpace(p.Suite) != "" && !catalog.IsSupportedSuiteBundleVersion(p.Suite, p.BundleVersion) {
+		return fmt.Errorf("unsupported_suite_or_bundle_version: %s@%s", p.Suite, p.BundleVersion)
+	}
+	if p.AgentMetrics != nil && catalog.IsRetiredAgentScenario(p.AgentMetrics.ScenarioID) {
+		return fmt.Errorf("retired_agent_scenario: %s", strings.TrimSpace(p.AgentMetrics.ScenarioID))
+	}
+	if strings.TrimSpace(p.Suite) == agentbench.SuiteID || p.AgentMetrics != nil {
+		status := ""
+		if p.AgentMetrics != nil {
+			status = strings.TrimSpace(p.AgentMetrics.CompletionStatus)
+		}
+		if !catalog.IsEligibleAgentInteractionOutcome(status, p.Passed, p.Total, p.PassRate) {
+			return fmt.Errorf("ineligible_agent_outcome: status=%s", status)
+		}
 	}
 	if !isValidSubmissionTPS(p.SpeedTPS) {
 		return fmt.Errorf("invalid_speed_tps")

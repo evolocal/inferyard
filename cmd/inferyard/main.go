@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/analysis"
 	"inferyard/internal/catalog"
 	"inferyard/internal/config"
@@ -53,13 +54,12 @@ var (
 		},
 	}
 )
-
 func init() {
 	if strings.TrimSpace(version) == "" {
 		version = embedded.ToolVersion()
 	}
 }
-func main() { registerSelfServe(); os.Exit(run(os.Args[1:])) }
+func main() { agentbench.MaybeHandleTestCLI(os.Args); registerSelfServe(); os.Exit(run(os.Args[1:])) }
 func registerCmds(m map[string]func([]string) int) {
 	for k, v := range m {
 		commandHandlers[k] = v

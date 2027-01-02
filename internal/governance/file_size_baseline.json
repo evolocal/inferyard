@@ -9,7 +9,6 @@
   "internal/adapters/local_adapter.go": 555,
   "internal/adapters/local_protocol.go": 635,
   "internal/adapters/reliability_test.go": 557,
-  "internal/agentbench/agentbench_test.go": 514,
   "internal/agentbench/orchestrator.go": 502,
   "internal/analysis/analysis_core_test.go": 559,
   "internal/analysis/compare_trials.go": 1260,

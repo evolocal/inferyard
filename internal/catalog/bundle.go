@@ -121,7 +121,7 @@ var (
 		for k, v := range raw {
 			majors[k] = strconv.Itoa(v)
 		}
-		majors["agent-interaction"] = "1"
+		majors["agent-interaction"] = "2"
 		return majors
 	})
 	compiledCatalogSchema  = sync.OnceValues(func() (*jsonschema.Schema, error) { return schemas.Compile("model_catalog") })
@@ -1058,13 +1058,13 @@ func validateSingleEvidenceDoc(key string, doc map[string]any, seenArtifacts map
 		_, hasLegacy := entry["inferyard_version"]
 		errs.checkf(hasLegacy, "%s.inferyard_version: legacy inferyard_version field not allowed", p)
 		if suite, ok := entry["suite"].(string); ok {
-			if wantMajor, supported := majors[suite]; !supported {
+			if _, supported := majors[suite]; !supported {
 				errs.addf("%s.suite: unsupported suite %q", p, suite)
 			} else if bver, ok := entry["bundle_version"].(string); ok {
-				major, _, _ := strings.Cut(bver, ".")
-				errs.checkf(major != wantMajor, "%s.bundle_version: incompatible version %q", p, bver)
+				errs.checkf(!IsSupportedSuiteBundleVersion(suite, bver), "%s.bundle_version: incompatible version %q", p, bver)
 			}
 		}
+		validateAgentInteractionEvidenceEntry(p, entry, &errs)
 		if sver, ok := entry["scorer_version"].(string); ok {
 			errs.checkf(!supportedScorerVersions[sver], "%s.scorer_version: unsupported scorer %q", p, sver)
 		}

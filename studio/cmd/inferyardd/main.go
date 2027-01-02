@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/embedded"
 	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
@@ -36,7 +37,10 @@ func effectiveVersion() string {
 	return "dev"
 }
 
-func main() { os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+func main() {
+	agentbench.MaybeHandleTestCLI(os.Args)
+	os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
 
 func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {

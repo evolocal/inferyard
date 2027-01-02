@@ -34,8 +34,8 @@ func writeAgentRunDirFixture(t *testing.T, runDir string) {
 		"engine":         map[string]any{"adapter": "llama-cpp", "release": "b5000", "base_url": "http://127.0.0.1:18080/v1"},
 		"agent":          map[string]any{"id": "dima", "display_name": "Dima", "version": "0.1.0", "protocol_mode": "native_responses", "protocol_modes_observed": []string{"native_responses"}},
 		"scenario": map[string]any{
-			"id":                         agentbench.DefaultScenarioID,
-			"version":                    "1.0.0",
+			"id":                         agentbench.ScenarioIDRadixKVv2,
+			"version":                    "2.0.0",
 			"context_tier":               agentbench.Tier200K,
 			"target_start_tokens":        131072,
 			"target_max_tokens":          196608,
@@ -152,7 +152,7 @@ func TestProjectAgentInteractionRunContractAndTamperRejection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProjectRunDir(agent-interaction): %v", err)
 	}
-	if sub.Suite != "agent-interaction" || sub.BundleVersion != "1.0.0" || sub.ScorerVersion != "phase2.v3" {
+	if sub.Suite != "agent-interaction" || sub.BundleVersion != "2.0.0" || sub.ScorerVersion != "phase2.v3" {
 		t.Fatalf("unexpected suite identity: %+v", sub)
 	}
 	if sub.AgentID == nil || *sub.AgentID != "dima" || sub.AgentMetrics == nil || sub.AgentMetrics.AgentID != "dima" {
@@ -186,7 +186,7 @@ func TestProjectAgentInteractionRunContractAndTamperRejection(t *testing.T) {
 		t.Fatalf("wire agent_id mismatch: %v", wire["agent_id"])
 	}
 	amWire, ok := wire["agent_metrics"].(map[string]any)
-	if !ok || amWire["agent_id"] != "dima" || amWire["scenario_id"] != agentbench.DefaultScenarioID {
+	if !ok || amWire["agent_id"] != "dima" || amWire["scenario_id"] != agentbench.ScenarioIDRadixKVv2 {
 		t.Fatalf("wire agent_metrics invalid: %#v", wire["agent_metrics"])
 	}
 
@@ -203,7 +203,7 @@ func TestProjectAgentInteractionRunContractAndTamperRejection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProjectStoreRun(agent-interaction): %v", err)
 	}
-	if storeSub.Suite != "agent-interaction" || storeSub.AgentID == nil || *storeSub.AgentID != "dima" || storeSub.AgentMetrics == nil {
+	if storeSub.Suite != "agent-interaction" || storeSub.BundleVersion != "2.0.0" || storeSub.AgentID == nil || *storeSub.AgentID != "dima" || storeSub.AgentMetrics == nil || storeSub.AgentMetrics.ScenarioID != agentbench.ScenarioIDRadixKVv2 {
 		t.Fatalf("store projection missing agent fields: %+v", storeSub)
 	}
 
@@ -212,6 +212,58 @@ func TestProjectAgentInteractionRunContractAndTamperRejection(t *testing.T) {
 	}
 	if _, err := ProjectAgentInteractionRun(runDir, opts); err == nil {
 		t.Fatalf("expected fail-closed error on tampered agent run")
+	}
+
+	for _, tc := range []struct {
+		name       string
+		runID      string
+		scenarioID string
+		version    string
+	}{
+		{name: "retired_v1_run", runID: "agent-comm-v1", scenarioID: "agent-repo-debug-v1", version: "1.0.0"},
+		{name: "spoofed_v2_version_with_v1_scenario", runID: "agent-comm-spoof-ver", scenarioID: "agent-repo-debug-v1", version: "2.0.0"},
+		{name: "v1_version_with_v2_scenario", runID: "agent-comm-v1-ver", scenarioID: agentbench.ScenarioIDRadixKVv2, version: "1.0.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badDir := filepath.Join(tmp, tc.name)
+			writeAgentRunDirFixture(t, badDir)
+			runRaw, err := os.ReadFile(filepath.Join(badDir, "run.json"))
+			if err != nil {
+				t.Fatalf("read run.json: %v", err)
+			}
+			var runObj map[string]any
+			if err := json.Unmarshal(runRaw, &runObj); err != nil {
+				t.Fatalf("unmarshal run.json: %v", err)
+			}
+			runObj["run_id"] = tc.runID
+			scObj := runObj["scenario"].(map[string]any)
+			scObj["id"] = tc.scenarioID
+			scObj["version"] = tc.version
+			patchedRun, _ := json.Marshal(runObj)
+			if err := os.WriteFile(filepath.Join(badDir, "run.json"), patchedRun, 0o600); err != nil {
+				t.Fatalf("write run.json: %v", err)
+			}
+			mRaw, _ := os.ReadFile(filepath.Join(badDir, "manifest.json"))
+			var mObj map[string]any
+			_ = json.Unmarshal(mRaw, &mObj)
+			mObj["run_id"] = tc.runID
+			sha, sz, _ := evidence.SHA256File(filepath.Join(badDir, "run.json"))
+			mObj["files"].(map[string]any)["run.json"] = map[string]any{"sha256": sha, "bytes": sz}
+			patchedM, _ := json.Marshal(mObj)
+			if err := os.WriteFile(filepath.Join(badDir, "manifest.json"), patchedM, 0o600); err != nil {
+				t.Fatalf("write manifest.json: %v", err)
+			}
+			if _, err := ProjectRunDir(badDir, opts); err == nil {
+				t.Fatalf("ProjectRunDir(%s) unexpectedly accepted retired/v1 run", tc.name)
+			}
+			badRec, err := analysis.BackfillAgentInteractionToStore(context.Background(), wdb, badDir, "")
+			if err != nil {
+				t.Fatalf("BackfillAgentInteractionToStore(%s): %v", tc.name, err)
+			}
+			if _, err := ProjectStoreRun(context.Background(), wdb, badRec.RunID, opts); err == nil {
+				t.Fatalf("ProjectStoreRun(%s) unexpectedly accepted retired/v1 run", tc.name)
+			}
+		})
 	}
 }
 

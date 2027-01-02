@@ -111,7 +111,7 @@ func sampleReadableAgentResult(runID string, tier int64) inferyard.AgentInteract
 			ProtocolMode: proxy.ProtocolModeNativeChat, ProtocolModesObserved: []proxy.ProtocolMode{proxy.ProtocolModeNativeChat},
 		},
 		Scenario: &agentbench.ScenarioInfo{
-			ID: agentbench.DefaultScenarioID, Version: "1.0.0", ContextTier: tier,
+			ID: agentbench.DefaultScenarioID, Version: "2.0.0", ContextTier: tier,
 			TargetStartTokens: 131072, TargetMaxTokens: 196608, SweetSpotMinPeakTokens: 155648,
 		},
 		Calibration: &agentbench.CalibrationResult{

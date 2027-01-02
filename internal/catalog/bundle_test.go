@@ -237,8 +237,8 @@ func TestParseBundleAcceptsAllBenchmarkCatalogSuites(t *testing.T) {
 	if len(majors) != len(benchCatalog.Bundles)+1 {
 		t.Fatalf("SupportedSuiteMajors drift: got %d entries, expected %d (benchmarks/catalog.json %d + agent-interaction)", len(majors), len(benchCatalog.Bundles)+1, len(benchCatalog.Bundles))
 	}
-	if majors["agent-interaction"] != "1" {
-		t.Fatalf("expected agent-interaction major 1, got %q", majors["agent-interaction"])
+	if majors["agent-interaction"] != "2" {
+		t.Fatalf("expected agent-interaction major 2, got %q", majors["agent-interaction"])
 	}
 	if _, hasLegacy := majors["zh-context-speed"]; hasLegacy {
 		t.Fatalf("legacy zh-context-speed must not exist in SupportedSuiteMajors")
@@ -246,16 +246,48 @@ func TestParseBundleAcceptsAllBenchmarkCatalogSuites(t *testing.T) {
 	agentEntry := map[string]any{
 		"engine": "llama-cpp", "backends": []string{"metal"},
 		"suite": "agent-interaction", "bundle_version": "1.0.0", "scorer_version": "phase2.v3",
-		"passed": 4, "total": 4, "pass_rate": 1.0,
+		"passed": 12, "total": 12, "pass_rate": 1.0,
 		"speed_tps": 42.0, "speed_metric": "decode_tps",
 		"peak_mem_bytes": 1024, "hardware_label": "Apple M4",
 	}
-	rawAgent, _ := json.Marshal(map[string]any{
+	rawAgentV1, _ := json.Marshal(map[string]any{
 		"catalog":  catDoc,
 		"evidence": map[string]any{artID: []any{agentEntry}},
 	})
-	if _, evMap, err := ParseBundle(rawAgent); err != nil || len(evMap[artID]) != 1 {
-		t.Fatalf("expected ParseBundle to accept agent-interaction@1.0.0, err=%v", err)
+	if _, _, err := ParseBundle(rawAgentV1); err == nil {
+		t.Fatal("expected ParseBundle to reject retired agent-interaction@1.0.0")
+	}
+	agentEntry["bundle_version"] = "2.0.0"
+	agentEntry["agent_id"] = "dima"
+	agentEntry["agent_metrics"] = map[string]any{
+		"agent_id": "dima", "agent_version": "0.1.0", "protocol_mode": "native_chat",
+		"scenario_id": "agent-radix-kv-v2", "context_tier": 204800, "sweet_spot_reached": true,
+		"primary_turns": 6, "total_tool_calls": 10, "protocol_errors": 0, "compaction_count": 0,
+		"completion_status": "completed",
+	}
+	rawAgentV2, _ := json.Marshal(map[string]any{
+		"catalog":  catDoc,
+		"evidence": map[string]any{artID: []any{agentEntry}},
+	})
+	if _, evMap, err := ParseBundle(rawAgentV2); err != nil || len(evMap[artID]) != 1 {
+		t.Fatalf("expected ParseBundle to accept agent-interaction@2.0.0, err=%v", err)
+	}
+	agentEntry["agent_metrics"].(map[string]any)["scenario_id"] = "agent-repo-debug-v1"
+	rawAgentSpoofed, _ := json.Marshal(map[string]any{
+		"catalog":  catDoc,
+		"evidence": map[string]any{artID: []any{agentEntry}},
+	})
+	if _, _, err := ParseBundle(rawAgentSpoofed); err == nil {
+		t.Fatal("expected ParseBundle to reject spoofed v2 entry with retired scenario agent-repo-debug-v1")
+	}
+	agentEntry["agent_metrics"].(map[string]any)["scenario_id"] = "agent-radix-kv-v2"
+	agentEntry["bundle_version"] = "3.0.0"
+	rawAgentV3, _ := json.Marshal(map[string]any{
+		"catalog":  catDoc,
+		"evidence": map[string]any{artID: []any{agentEntry}},
+	})
+	if _, _, err := ParseBundle(rawAgentV3); err == nil {
+		t.Fatal("expected ParseBundle to reject agent-interaction@3.0.0")
 	}
 	for _, b := range benchCatalog.Bundles {
 		bundleBytes, err := os.ReadFile(filepath.Join(repoRoot, "benchmarks", b.File))
@@ -350,14 +382,14 @@ func TestModelEvidenceSchemaExtensionsAndDiskParity(t *testing.T) {
 	entries := []any{
 		map[string]any{
 			"engine": "polystrata", "backends": []string{"vulkan", "sycl"}, "suite": "agent-interaction",
-			"bundle_version": "1.0.0", "scorer_version": "phase2.v3", "reasoning_mode": "on",
-			"passed": 5, "total": 5, "pass_rate": 1.0,
+			"bundle_version": "2.0.0", "scorer_version": "phase2.v3", "reasoning_mode": "on",
+			"passed": 12, "total": 12, "pass_rate": 1.0,
 			"speed_tps": 55.2, "speed_metric": "decode_tps",
 			"peak_mem_bytes": 16 * GiB, "hardware_label": "Intel Arc B580 12GB",
 			"agent_id": "pi",
 			"agent_metrics": map[string]any{
 				"agent_id": "pi", "agent_version": "1.0.0", "protocol_mode": "native_chat",
-				"scenario_id": "agent-repo-debug-v1", "context_tier": 131072, "sweet_spot_reached": true,
+				"scenario_id": "agent-radix-kv-v2", "context_tier": 131072, "sweet_spot_reached": true,
 				"primary_turns": 6, "total_tool_calls": 14, "protocol_errors": 0, "compaction_count": 0,
 				"completion_status": "completed", "cold_prefill_tps": 1200.5, "cache_hit_rate": 0.92,
 			},
@@ -388,5 +420,61 @@ func TestModelEvidenceSchemaExtensionsAndDiskParity(t *testing.T) {
 		if string(diskBytes) != modelEvidenceSchemaJSON {
 			t.Fatalf("schemas/model_evidence.schema.json differs from modelEvidenceSchemaJSON")
 		}
+	}
+}
+
+func TestParseBundleEnforcesAgentInteractionOutcomeEligibility(t *testing.T) {
+	catDoc, _, err := LoadEmbedded()
+	if err != nil {
+		t.Fatalf("LoadEmbedded: %v", err)
+	}
+	artID := catDoc.Models[0].Artifacts[0].ID
+	makeRaw := func(status string, passed, total int, passRate float64, includeMetrics bool) []byte {
+		entry := map[string]any{
+			"engine": "llama-cpp", "backends": []string{"metal"},
+			"suite": "agent-interaction", "bundle_version": "2.0.0", "scorer_version": "phase2.v3",
+			"passed": passed, "total": total, "pass_rate": passRate,
+			"speed_tps": 42.0, "speed_metric": "decode_tps",
+			"peak_mem_bytes": 1024, "hardware_label": "Apple M4", "agent_id": "dima",
+		}
+		if includeMetrics {
+			entry["agent_metrics"] = map[string]any{
+				"agent_id": "dima", "agent_version": "0.1.0", "protocol_mode": "native_chat",
+				"scenario_id": "agent-radix-kv-v2", "context_tier": 204800, "sweet_spot_reached": true,
+				"primary_turns": 6, "total_tool_calls": 10, "protocol_errors": 0, "compaction_count": 0,
+				"completion_status": status,
+			}
+		}
+		raw, _ := json.Marshal(map[string]any{"catalog": catDoc, "evidence": map[string]any{artID: []any{entry}}})
+		return raw
+	}
+	cases := []struct {
+		name           string
+		status         string
+		passed, total  int
+		passRate       float64
+		includeMetrics bool
+		wantOK         bool
+	}{
+		{"completed_12_of_12", "completed", 12, 12, 1.0, true, true},
+		{"partial_10_of_12", "task_failed", 10, 12, 0.8333, true, true},
+		{"zero_pass_task_failed", "task_failed", 0, 12, 0.0, true, false},
+		{"timeout", "timeout", 6, 12, 0.5, true, false},
+		{"cancelled", "cancelled", 6, 12, 0.5, true, false},
+		{"tool_protocol_error", "tool_protocol_error", 0, 12, 0.0, true, false},
+		{"context_overflow", "context_overflow", 4, 12, 0.3333, true, false},
+		{"engine_error", "engine_error", 0, 12, 0.0, true, false},
+		{"missing_agent_metrics", "", 12, 12, 1.0, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := ParseBundle(makeRaw(tc.status, tc.passed, tc.total, tc.passRate, tc.includeMetrics))
+			if tc.wantOK && err != nil {
+				t.Fatalf("expected ParseBundle to accept %s, got err=%v", tc.name, err)
+			}
+			if !tc.wantOK && err == nil {
+				t.Fatalf("expected ParseBundle to reject %s", tc.name)
+			}
+		})
 	}
 }

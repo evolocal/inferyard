@@ -31,7 +31,7 @@ func writeSealedAgentRunFixture(t *testing.T, runDir string) {
 		"agent":          map[string]any{"id": "dima", "display_name": "Dima", "version": "0.1.0", "protocol_mode": "native_responses", "protocol_modes_observed": []string{"native_responses"}},
 		"scenario": map[string]any{
 			"id":                         agentbench.DefaultScenarioID,
-			"version":                    "1.0.0",
+			"version":                    "2.0.0",
 			"context_tier":               agentbench.Tier200K,
 			"target_start_tokens":        131072,
 			"target_max_tokens":          196608,
@@ -172,7 +172,7 @@ func TestAnalyzeAndBackfillAgentInteractionRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BackfillAgentInteractionToStore: %v", err)
 	}
-	if !rec.Sealed || !rec.IsAgentBench || rec.AgentID != "dima" || rec.BundleID != agentbench.SuiteID {
+	if !rec.Sealed || !rec.IsAgentBench || rec.AgentID != "dima" || rec.BundleID != agentbench.SuiteID || rec.BundleVersion != "2.0.0" {
 		t.Fatalf("unexpected backfilled run record: %+v", rec)
 	}
 	if rec.PassedCases != 3 || rec.TotalCases != 3 || rec.PassRate == nil || *rec.PassRate != 1.0 {

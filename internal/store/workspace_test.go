@@ -124,7 +124,7 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 	}); err != nil || n != 1 {
 		t.Fatalf("AppendTuningLedgerRows = (%d, %v), want 1", n, err)
 	}
-	if err := wdb.UpsertAgentBenchTask(ctx, AgentBenchTaskRow{TaskID: "ab1", State: "done", Stage: "done", AgentID: "dima", ScenarioID: "agent-repo-debug-v1", ContextTier: 204800, RunPath: "/results/ab1", CreatedAt: "2026-12-01T00:00:00Z", TaskJSON: `{"task_id":"ab1"}`}); err != nil {
+	if err := wdb.UpsertAgentBenchTask(ctx, AgentBenchTaskRow{TaskID: "ab1", State: "done", Stage: "done", AgentID: "dima", ScenarioID: "agent-radix-kv-v2", ContextTier: 204800, RunPath: "/results/ab1", CreatedAt: "2026-12-01T00:00:00Z", TaskJSON: `{"task_id":"ab1"}`}); err != nil {
 		t.Fatal(err)
 	}
 	if err := wdb.SaveAgentBenchResult(ctx, "ab1", `{"read_state":"readable"}`); err != nil {

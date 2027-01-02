@@ -227,6 +227,7 @@
   "reports.community.error_account": "Check your account status in My Space before sharing.",
   "reports.community.error_auth": "Your session has changed. Sign in again.",
   "reports.community.error_rejected": "The submission was declined. Check the benchmark data.",
+  "reports.community.error_agent_ineligible": "Errored, timed-out, or zero-pass Agent Interaction runs cannot be shared to the community.",
   "reports.community.error_security": "This model is blocked by a community security advisory and cannot be shared.",
   "reports.community.error_security_override": "Runs with a security override cannot be shared to the community.",
   "reports.community.error_credentials": "Launch settings appear to contain credentials or tokens. Remove them before sharing.",

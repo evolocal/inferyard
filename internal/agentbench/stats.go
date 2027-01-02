@@ -8,6 +8,17 @@ import (
 	"inferyard/internal/proxy"
 )
 
+func IsCompleteEvaluation(res *Result) bool {
+	if res == nil || res.Metrics == nil || res.Execution == nil {
+		return false
+	}
+	if res.Execution.DriverExitCode != 0 || res.Execution.TimedOut || res.Execution.Cancelled {
+		return false
+	}
+	return res.Metrics.CompletionStatus == CompletionStatusCompleted ||
+		res.Metrics.CompletionStatus == CompletionStatusTaskFailed
+}
+
 func classifyCompletionStatus(
 	execSummary ExecutionSummary,
 	verif VerificationResult,

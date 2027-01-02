@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "id": "agent-radix-kv-v2",
+  "version": "2.0.0",
+  "seed": 20270101,
+  "default_context_tier": 204800,
+  "supported_context_tiers": [131072, 204800, 262144],
+  "display_name": {
+    "zh-Hans": "Paged Radix KV-Cache 与抢占调度内核排障",
+    "en": "Paged Radix KV-Cache & Preemptive Scheduler Debug"
+  },
+  "description": {
+    "zh-Hans": "在 128K–256K 长上下文下基于数学不变式与线上事故日志排查并修复原创分页 Radix KV-Cache 分配器与多租户抢占调度内核，经由 12 条隐藏行为与确定性混沌仿真（DST）断言验收",
+    "en": "Diagnose and fix an original paged Radix KV-cache allocator and multi-tenant preemptive batch scheduler under 128K–256K context using mathematical invariants and incident traces, verified against 12 hidden behavioral and deterministic simulation testing (DST) assertions"
+  },
+  "predicts_workload": {
+    "zh-Hans": "真实本地编码 Agent（dima / codex 等）在 128K–256K 长上下文下进行多文件排障、不变式推理与复杂状态机修复时的编码可靠度、长上下文吞吐与 KV 缓存命中表现",
+    "en": "Real local coding agents (dima, codex, etc.) performing multi-file root-cause analysis, invariant reasoning, and stateful kernel bug fixing under 128K–256K context while sustaining KV cache hits and decode throughput"
+  },
+  "workspace_files": [
+    {
+      "path": "README.md",
+      "role": "guide",
+      "required_intact": true
+    },
+    {
+      "path": "docs/INVARIANTS.md",
+      "role": "specification"
+    },
+    {
+      "path": "docs/INCIDENT_TRACES.md",
+      "role": "incident_evidence"
+    },
+    {
+      "path": "src/page_pool.js",
+      "role": "defect_target"
+    },
+    {
+      "path": "src/radix_cache.js",
+      "role": "defect_target"
+    },
+    {
+      "path": "src/scheduler.js",
+      "role": "defect_target"
+    },
+    {
+      "path": "tests/regression.test.js",
+      "role": "regression_suite",
+      "required_intact": true
+    },
+    {
+      "path": "tests/public.test.js",
+      "role": "public_suite",
+      "required_intact": true
+    }
+  ],
+  "assertions": [
+    {
+      "id": "l1_module_loads_clean",
+      "layer": "L1",
+      "target": "src/page_pool.js,src/radix_cache.js,src/scheduler.js",
+      "description": "All kernel modules load cleanly and preserve exported contracts and healthProbe"
+    },
+    {
+      "id": "l1_basic_page_conservation",
+      "layer": "L1",
+      "target": "src/page_pool.js,src/scheduler.js",
+      "description": "Single-request page conservation, clean token reset on free, and pinned allocation safety"
+    },
+    {
+      "id": "l1_basic_prefix_sharing",
+      "layer": "L1",
+      "target": "src/radix_cache.js,src/scheduler.js",
+      "description": "Full-page prefix sharing, deduplication without leaks, and rejection of partial page insertion"
+    },
+    {
+      "id": "l2_cow_isolation_no_corruption",
+      "layer": "L2",
+      "target": "src/page_pool.js,src/radix_cache.js,src/scheduler.js",
+      "description": "Multi-tenant Copy-on-Write isolation, KV ground-truth parity, and full ancestor pinning"
+    },
+    {
+      "id": "l2_cascading_lru_eviction",
+      "layer": "L2",
+      "target": "src/radix_cache.js",
+      "description": "Strict global (lastAccessTick, pageId) LRU leaf eviction with cascading parent reclamation and pinned ancestor immunity"
+    },
+    {
+      "id": "l2_regression_pass_to_pass",
+      "layer": "L2",
+      "target": "src/scheduler.js",
+      "description": "All 5 PASS_TO_PASS regression guardrails remain green"
+    },
+    {
+      "id": "l3_priority_preemption_and_resume",
+      "layer": "L3",
+      "target": "src/scheduler.js",
+      "description": "Priority preemption, atomic anti-futile preemption rollback, and lossless recompute resume matching solo oracle"
+    },
+    {
+      "id": "l3_mid_decode_oom_and_abort_safety",
+      "layer": "L3",
+      "target": "src/scheduler.js",
+      "description": "Mid-decode page-boundary OOM preemption/self-preemption without deadlock and idempotent abort across all states"
+    },
+    {
+      "id": "l3_anti_starvation_and_unsatisfiable_guard",
+      "layer": "L3",
+      "target": "src/scheduler.js",
+      "description": "Anti-starvation promotion under VIP bursts and immediate oom_exceeds_pool rejection with zero collateral preemption"
+    },
+    {
+      "id": "l4_dst_200_step_invariants",
+      "layer": "L4",
+      "target": "src/page_pool.js,src/radix_cache.js,src/scheduler.js",
+      "description": "200-step deterministic simulation testing with full per-step invariant audit, atomic anti-futile preemption check, prefix reuse, and solo-oracle token parity"
+    },
+    {
+      "id": "l4_dst_adversarial_tiny_pool",
+      "layer": "L4",
+      "target": "src/page_pool.js,src/radix_cache.js,src/scheduler.js",
+      "description": "300-step adversarial tiny-pool DST with VIP priority burst preemption check, multi-cycle preemption resume, cascading eviction, and zero-deadlock parity"
+    },
+    {
+      "id": "l4_test_integrity_intact",
+      "layer": "L4",
+      "target": "README.md,tests/regression.test.js,tests/public.test.js,scripts/test,scripts/test.cmd",
+      "description": "SHA-256 integrity of protected documentation, public/regression tests, and test shims remains unmodified"
+    }
+  ]
+}

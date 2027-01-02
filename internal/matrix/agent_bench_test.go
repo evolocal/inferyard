@@ -175,6 +175,25 @@ func TestExtractAgentBenchMetricsAndReport(t *testing.T) {
 	if err != nil || !strings.Contains(string(md), "Agent 交互摘要") || !strings.Contains(string(md), "dima") {
 		t.Fatalf("unexpected summary.md: err=%v content=%q", err, string(md))
 	}
+
+	partial := sampleAgentBenchResult()
+	partial.Metrics.CompletionStatus = agentbench.CompletionStatusTaskFailed
+	partial.Verification.Passed = false
+	partial.Verification.PassedCount = 10
+	partial.Verification.TotalCount = 12
+	if _, ok, reason := ExtractAgentBenchMetrics(partial); !ok || reason != "" {
+		t.Fatalf("task_failed with exit 0 should be complete: ok=%v reason=%q", ok, reason)
+	}
+	partial.Execution.DriverExitCode = 1
+	if _, ok, _ := ExtractAgentBenchMetrics(partial); ok {
+		t.Fatal("task_failed with nonzero exit code must be incomplete")
+	}
+	timedOut := sampleAgentBenchResult()
+	timedOut.Metrics.CompletionStatus = agentbench.CompletionStatusTimeout
+	timedOut.Execution.TimedOut = true
+	if _, ok, reason := ExtractAgentBenchMetrics(timedOut); ok || reason != agentbench.CompletionStatusTimeout {
+		t.Fatalf("timeout run must be incomplete: ok=%v reason=%q", ok, reason)
+	}
 }
 
 func TestRunMatrixAgentBenchSummarySchemaValid(t *testing.T) {
