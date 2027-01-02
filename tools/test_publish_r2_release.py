@@ -149,6 +149,8 @@ class PublishR2ReleaseTests(unittest.TestCase):
                     return _cp(0, json.dumps({"Contents": [{"Key": k, "Size": s} for k, s in bucket_objs.items() if k.startswith(pfx)], "IsTruncated": False}))
                 if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
                     return _cp(0, json.dumps({"tag_name": "v0.0.44"}))
+                if cmd[:3] == ["aws", "s3api", "head-object"]:
+                    return _cp(0, json.dumps({"LastModified": "2020-01-01T00:00:00Z", "ContentLength": 120}))
                 if cmd[:3] == ["aws", "s3", "rm"]:
                     k = cmd[3].removeprefix(f"s3://{_BUCKET}/")
                     events.append(f"rm:{k}")
@@ -157,24 +159,10 @@ class PublishR2ReleaseTests(unittest.TestCase):
                 events.append(f"cp:{cmd[4].removeprefix(f's3://{_BUCKET}/')}")
                 return _cp(0)
 
-            rc_pre = publish_r2_release.publish_r2_release(tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest, install_sh=sh, install_ps1=ps1, enforce_account_budget=True, keep_releases=2, runner=pre_prune)
+            rc_pre = publish_r2_release.publish_r2_release(tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest, install_sh=sh, install_ps1=ps1, enforce_account_budget=True, prune_stale=True, runner=pre_prune)
             self.assertEqual((rc_pre, events[0], events[-1]), (0, "rm:releases/v0.0.40/old.dmg", "cp:latest.json"))
-
-            post_ev: list[str] = []
-
-            def post_prune(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-                if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
-                    return _cp(0, json.dumps({"tag_name": "v0.0.45"}))
-                if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
-                    return _cp(0, json.dumps({"Contents": [{"Key": f"releases/v0.0.{v}/a.dmg", "Size": 100} for v in (42, 44, 45)], "IsTruncated": False}))
-                if cmd[:3] == ["aws", "s3", "rm"]:
-                    post_ev.append(f"rm:{cmd[3].removeprefix(f's3://{_BUCKET}/')}")
-                    return _cp(0)
-                post_ev.append(f"cp:{cmd[4].removeprefix(f's3://{_BUCKET}/')}")
-                return _cp(0)
-
-            rc_post = publish_r2_release.publish_r2_release(tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest, install_sh=sh, install_ps1=ps1, keep_releases=2, runner=post_prune)
-            self.assertEqual((rc_post, post_ev[-2:]), (0, ["cp:latest.json", "rm:releases/v0.0.42/a.dmg"]))
+            self.assertIn("rm:releases/v0.0.43/prev.dmg", events)
+            self.assertNotIn("rm:releases/v0.0.44/cur.dmg", events)
 
             stale_objs: dict[str, int] = {
                 "releases/v0.0.40/old.dmg": int(3.0 * gb),
@@ -198,6 +186,8 @@ class PublishR2ReleaseTests(unittest.TestCase):
                     return _cp(0, json.dumps({"Contents": [{"Key": k, "Size": s} for k, s in stale_objs.items() if k.startswith(pfx)], "IsTruncated": False}))
                 if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
                     return _cp(0, json.dumps({"tag_name": "v0.0.44"}))
+                if cmd[:3] == ["aws", "s3api", "head-object"]:
+                    return _cp(0, json.dumps({"LastModified": "2020-01-01T00:00:00Z", "ContentLength": 120}))
                 if cmd[:3] == ["aws", "s3", "rm"]:
                     k = cmd[3].removeprefix(f"s3://{_BUCKET}/")
                     stale_ev.append(f"rm:{k}")
@@ -209,48 +199,21 @@ class PublishR2ReleaseTests(unittest.TestCase):
             rc_stale = publish_r2_release.publish_r2_release(
                 tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest,
                 install_sh=sh, install_ps1=ps1, account_id="acct1", api_token="tok",
-                enforce_account_budget=True, keep_releases=2, runner=stale_runner, api_fetcher=stale_cf,
+                enforce_account_budget=True, prune_stale=True, runner=stale_runner, api_fetcher=stale_cf,
             )
             self.assertEqual((rc_stale, stale_ev[0], stale_ev[-1]), (0, "rm:releases/v0.0.40/old.dmg", "cp:latest.json"))
+            self.assertIn("rm:releases/v0.0.43/a.dmg", stale_ev)
+            self.assertNotIn("rm:releases/v0.0.44/a.dmg", stale_ev)
 
-            latest_objs: dict[str, int] = {
-                "releases/v0.0.40/old.dmg": int(2.0 * gb),
-                "releases/v0.0.44/cur.dmg": int(1.0 * gb),
-            }
-            live_latest = {"tag_name": "v0.0.44"}
-            latest_ev: list[str] = []
-
-            def latest_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-                if cmd[:3] == ["aws", "s3api", "list-buckets"]:
-                    return _cp(0, json.dumps({"Buckets": [{"Name": _BUCKET}, {"Name": "other"}]}))
-                if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
-                    if _flag_value(cmd, "--bucket") == "other":
-                        return _cp(0, json.dumps({"Contents": [{"Key": "x", "Size": int(7.5 * gb)}], "IsTruncated": False}))
-                    pfx = _flag_value(cmd, "--prefix") if "--prefix" in cmd else ""
-                    return _cp(0, json.dumps({"Contents": [{"Key": k, "Size": s} for k, s in latest_objs.items() if k.startswith(pfx)], "IsTruncated": False}))
-                if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
-                    return _cp(0, json.dumps(live_latest))
-                if cmd[:3] == ["aws", "s3", "rm"]:
-                    k = cmd[3].removeprefix(f"s3://{_BUCKET}/")
-                    latest_ev.append(f"rm:{k}")
-                    latest_objs.pop(k, None)
-                    return _cp(0)
-                k = cmd[4].removeprefix(f"s3://{_BUCKET}/")
-                latest_ev.append(f"cp:{k}")
-                if k == "latest.json":
-                    live_latest["tag_name"] = "v0.0.45"
-                elif k.startswith("releases/"):
-                    latest_objs[k] = 100
-                return _cp(0)
-
-            rc_latest = publish_r2_release.publish_r2_release(
+            post_ev: list[str] = []
+            rc_no_post_prune = publish_r2_release.publish_r2_release(
                 tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest,
-                install_sh=sh, install_ps1=ps1, enforce_account_budget=True, keep_releases=1, runner=latest_runner,
+                install_sh=sh, install_ps1=ps1,
+                runner=lambda cmd: (post_ev.append(f"{cmd[2]}:{cmd[3 if cmd[2] == 'rm' else 4]}"), _cp(0))[1],
             )
-            self.assertEqual(rc_latest, 0)
-            self.assertEqual(latest_ev[0], "rm:releases/v0.0.40/old.dmg")
-            self.assertEqual(latest_ev[-2:], ["cp:latest.json", "rm:releases/v0.0.44/cur.dmg"])
-            self.assertTrue(all(k.startswith("releases/v0.0.45/") for k in latest_objs))
+            self.assertEqual(rc_no_post_prune, 0)
+            self.assertFalse(any(e.startswith("rm:") for e in post_ev))
+            self.assertTrue(post_ev[-1].endswith("/latest.json"))
 
             with mock.patch.object(publish_r2_release, "publish_r2_release", return_value=0) as mock_pub:
                 rc_cli = publish_r2_release.main([
@@ -259,7 +222,8 @@ class PublishR2ReleaseTests(unittest.TestCase):
                     "--install-sh", str(sh), "--install-ps1", str(ps1),
                 ])
             self.assertEqual(rc_cli, 0)
-            self.assertEqual(mock_pub.call_args.kwargs["keep_releases"], 1)
+            self.assertFalse(mock_pub.call_args.kwargs["prune_stale"])
+            self.assertFalse(mock_pub.call_args.kwargs["enforce_account_budget"])
 
             with mock.patch.object(subprocess, "run", side_effect=AssertionError("dry-run must not invoke aws")):
                 rc_dry = publish_r2_release.main([
@@ -370,7 +334,7 @@ class PublishR2ReleaseTests(unittest.TestCase):
                 rc_co = publish_r2_release.publish_r2_release(
                     tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest,
                     install_sh=sh, install_ps1=ps1, enforce_account_budget=True, prune_stale=True,
-                    keep_releases=1, check_only=True, runner=blocked_runner,
+                    check_only=True, runner=blocked_runner,
                 )
             self.assertEqual((rc_co, check_only_rm), (1, []))
 

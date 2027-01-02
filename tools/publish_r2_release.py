@@ -214,7 +214,7 @@ def peak_upload_bytes(plan: list[UploadSpec], bucket: str, endpoint_url: str, *,
 
 def _check_account_budget(
     *, tag: str, bucket: str, endpoint_url: str, upload_bytes: int, account_id: str | None,
-    soft_limit_gb: float, hard_limit_gb: float, keep_releases: int, dry_run: bool, check_only: bool,
+    soft_limit_gb: float, hard_limit_gb: float, dry_run: bool, check_only: bool,
     runner: Runner, api_token: str | None, api_fetcher: budget.ApiFetcher | None,
     prune_stale: bool = False, safety_window_seconds: int = _DEFAULT_SAFETY_WINDOW_SECONDS,
 ) -> bool:
@@ -223,8 +223,8 @@ def _check_account_budget(
         return budget.measure_and_evaluate_budget(bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes, account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, runner=runner, api_fetcher=fetcher)[1]
     try:
         verdict = _eval()
-        if verdict.status == budget.STATUS_BLOCKED and not dry_run and not check_only and (prune_stale or keep_releases > 0):
-            plan, freed = (prune_stale_releases(bucket, endpoint_url, keep_releases=max(1, keep_releases), keep_tags=(tag,), safety_window_seconds=safety_window_seconds, dry_run=False, runner=runner) if prune_stale else budget.prune_old_releases(bucket, endpoint_url, keep_releases=keep_releases, keep_tags=(tag,), dry_run=False, runner=runner))
+        if verdict.status == budget.STATUS_BLOCKED and not dry_run and not check_only and prune_stale:
+            plan, freed = prune_stale_releases(bucket, endpoint_url, keep_releases=_DEFAULT_KEEP_RELEASES, keep_tags=(tag,), safety_window_seconds=safety_window_seconds, dry_run=False, runner=runner)
             print(f"Pre-upload release prune ({plan.bucket}): pruned={list(plan.pruned_tags)}, freed={budget.format_gb(freed)}")
             verdict = _eval()
     except (budget.AccountBudgetError, ValueError, RuntimeError) as exc:
@@ -245,7 +245,7 @@ def publish_upload_plan(
     safety_window_seconds: int = _DEFAULT_SAFETY_WINDOW_SECONDS, runner: Runner = _default_runner,
     account_id: str | None = None, enforce_account_budget: bool = True,
     soft_limit_gb: float = _DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = _DEFAULT_HARD_LIMIT_GB,
-    keep_releases: int = 0, api_token: str | None = None, api_fetcher: budget.ApiFetcher | None = None,
+    api_token: str | None = None, api_fetcher: budget.ApiFetcher | None = None,
 ) -> int:
     if enforce_account_budget:
         try:
@@ -253,7 +253,7 @@ def publish_upload_plan(
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"R2 upload budget preparation failed (fail-closed): {exc}", file=sys.stderr)
             return 1
-        if not _check_account_budget(tag=tag, bucket=bucket, endpoint_url=endpoint_url, upload_bytes=upload_bytes, account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, keep_releases=keep_releases, dry_run=dry_run, check_only=check_only, runner=runner, api_token=api_token, api_fetcher=api_fetcher, prune_stale=prune_stale, safety_window_seconds=safety_window_seconds):
+        if not _check_account_budget(tag=tag, bucket=bucket, endpoint_url=endpoint_url, upload_bytes=upload_bytes, account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, dry_run=dry_run, check_only=check_only, runner=runner, api_token=api_token, api_fetcher=api_fetcher, prune_stale=prune_stale, safety_window_seconds=safety_window_seconds):
             return 1
     if check_only:
         print(f"R2 preflight check passed for {tag}: {len(plan)} file(s) ready.")
@@ -268,13 +268,6 @@ def publish_upload_plan(
             print(f"Failed to upload {spec.source} to {target}: {(res.stderr or res.stdout or '').strip()}", file=sys.stderr)
             return res.returncode or 1
         print(f"Uploaded {spec.source.name} -> {target} ({spec.content_type}; {spec.cache_control})")
-    if keep_releases > 0 and not dry_run:
-        try:
-            prune_plan, freed = budget.prune_old_releases(bucket, endpoint_url, keep_releases=keep_releases, keep_tags=(tag,), dry_run=False, runner=runner)
-            print(f"Release prune ({prune_plan.bucket}): kept={list(prune_plan.kept_tags)}, pruned={list(prune_plan.pruned_tags)}, freed={budget.format_gb(freed)}")
-        except (budget.AccountBudgetError, ValueError) as exc:
-            print(f"Failed to prune old R2 releases: {exc}", file=sys.stderr)
-            return 1
     return 0
 
 def publish_r2_release(
@@ -284,12 +277,10 @@ def publish_r2_release(
     safety_window_seconds: int = _DEFAULT_SAFETY_WINDOW_SECONDS, runner: Runner = _default_runner,
     account_id: str | None = None, enforce_account_budget: bool = False,
     soft_limit_gb: float = _DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = _DEFAULT_HARD_LIMIT_GB,
-    keep_releases: int = 0, api_token: str | None = None, api_fetcher: budget.ApiFetcher | None = None,
+    api_token: str | None = None, api_fetcher: budget.ApiFetcher | None = None,
     include_manifest: bool = True,
 ) -> int:
     clean_bucket, clean_endpoint = _validate_bucket_and_endpoint(bucket, endpoint_url)
-    if keep_releases < 0:
-        raise ValueError(f"keep_releases must be >= 0 (got {keep_releases})")
     if check_downgrade:
         try:
             check_no_downgrade(clean_bucket, clean_endpoint, tag, runner=runner)
@@ -303,7 +294,7 @@ def publish_r2_release(
         except (RuntimeError, ValueError, OSError) as exc:
             print(f"Incremental R2 check failed: {exc}", file=sys.stderr)
             return 1
-    return publish_upload_plan(plan, tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, dry_run=dry_run, check_only=check_only, resume=incremental, prune_stale=prune_stale, safety_window_seconds=safety_window_seconds, runner=runner, account_id=account_id, enforce_account_budget=enforce_account_budget, keep_releases=keep_releases, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, api_token=api_token, api_fetcher=api_fetcher)
+    return publish_upload_plan(plan, tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, dry_run=dry_run, check_only=check_only, resume=incremental, prune_stale=prune_stale, safety_window_seconds=safety_window_seconds, runner=runner, account_id=account_id, enforce_account_budget=enforce_account_budget, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, api_token=api_token, api_fetcher=api_fetcher)
 
 def _read_s3_raw_bytes(bucket: str, endpoint_url: str, key: str) -> bytes | None:
     proc = subprocess.run(["aws", "s3", "cp", f"s3://{bucket}/{key}", "-", "--endpoint-url", endpoint_url, "--no-progress"], capture_output=True, check=False)
@@ -432,7 +423,7 @@ def recover_r2_release(
         if already_complete:
             print(f"R2 release {clean_tag} is already complete; zero uploads needed.")
             return 0
-        return publish_upload_plan(pending, tag=clean_tag, bucket=clean_bucket, endpoint_url=clean_endpoint, dry_run=not apply, resume=True, prune_stale=True, account_id=account_id, enforce_account_budget=True, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, keep_releases=0)
+        return publish_upload_plan(pending, tag=clean_tag, bucket=clean_bucket, endpoint_url=clean_endpoint, dry_run=not apply, resume=True, prune_stale=True, account_id=account_id, enforce_account_budget=True, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb)
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
@@ -446,11 +437,11 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument(flag, type=Path, required=True)
         for flag in ("--dry-run", "--check-only", "--incremental", "--check-downgrade", "--prune-stale", "--enforce-account-budget"):
             p.add_argument(flag, action="store_true")
-        for flag, typ, default in (("--safety-window-seconds", int, _DEFAULT_SAFETY_WINDOW_SECONDS), ("--keep-releases", int, _DEFAULT_KEEP_RELEASES), ("--soft-gb", float, _DEFAULT_SOFT_LIMIT_GB), ("--hard-gb", float, _DEFAULT_HARD_LIMIT_GB)):
+        for flag, typ, default in (("--safety-window-seconds", int, _DEFAULT_SAFETY_WINDOW_SECONDS), ("--soft-gb", float, _DEFAULT_SOFT_LIMIT_GB), ("--hard-gb", float, _DEFAULT_HARD_LIMIT_GB)):
             p.add_argument(flag, type=typ, default=default)
         p.add_argument("--account-id", default=None)
         a = p.parse_args(rest)
-        return publish_r2_release(tag=a.tag, bucket=a.bucket, endpoint_url=a.endpoint_url, assets_dir=a.assets_dir, manifest_path=a.manifest, install_sh=a.install_sh, install_ps1=a.install_ps1, dry_run=a.dry_run, check_only=a.check_only, incremental=a.incremental, check_downgrade=a.check_downgrade, prune_stale=a.prune_stale, safety_window_seconds=a.safety_window_seconds, account_id=a.account_id, enforce_account_budget=a.enforce_account_budget, soft_limit_gb=a.soft_gb, hard_limit_gb=a.hard_gb, keep_releases=a.keep_releases)
+        return publish_r2_release(tag=a.tag, bucket=a.bucket, endpoint_url=a.endpoint_url, assets_dir=a.assets_dir, manifest_path=a.manifest, install_sh=a.install_sh, install_ps1=a.install_ps1, dry_run=a.dry_run, check_only=a.check_only, incremental=a.incremental, check_downgrade=a.check_downgrade, prune_stale=a.prune_stale, safety_window_seconds=a.safety_window_seconds, account_id=a.account_id, enforce_account_budget=a.enforce_account_budget, soft_limit_gb=a.soft_gb, hard_limit_gb=a.hard_gb)
     if sub_cmd == "recover":
         p.add_argument("--tag", required=True)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "evolocal/inferyard"))

@@ -257,6 +257,9 @@ def run_release(
     if not all(math.isfinite(v) and v > 0 for v in (args.merge_timeout, args.poll_interval)):
         raise ReleaseError("Merge timeout and poll interval must be finite positive numbers")
 
+    if args.check and args.no_check:
+        raise ReleaseError("--check cannot be combined with --no-check")
+
     if args.dispatch_only:
         if args.prepare_only:
             raise ReleaseError("--dispatch-only cannot be combined with --prepare-only")
@@ -314,11 +317,11 @@ def run_release(
     _apply_version_bump(root, current, next_version, bullets)
     print(f"[3/6] Updated version and CHANGELOG to {next_version}")
 
-    if args.no_check:
-        print("[4/6] Skipped local checks (--no-check)")
-    else:
+    if args.check:
         run_local_checks(root)
         print("[4/6] Local checks passed")
+    else:
+        print("[4/6] Skipped local checks (PR CI validates version bumps; pass --check to run locally)")
 
     stage = [p.as_posix() for p in (STUDIO_VERSION, CHANGELOG)]
     _run(["git", "add", "--", *stage], cwd=root, capture=True)
@@ -373,7 +376,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without modifying anything")
     parser.add_argument("--prepare-only", action="store_true", help="Commit on release branch without pushing")
     parser.add_argument("--notes", action="append", default=None, help="Custom changelog bullet (repeatable)")
-    parser.add_argument("--no-check", action="store_true", help="Skip local schema/catalog/unit checks")
+    parser.add_argument("--check", action="store_true", help="Run local schema/catalog/unit checks before committing")
+    parser.add_argument("--no-check", action="store_true", help="No-op (local checks are skipped by default)")
     parser.add_argument("--auto-merge", action="store_true", help="Enable GitHub auto-merge (squash) on the release PR")
     parser.add_argument("--wait-pr-checks", action="store_true", help="Watch PR checks via gh pr checks --watch")
     parser.add_argument("--wait-merge", action="store_true", help="Wait for the release PR to merge into main")

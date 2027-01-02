@@ -70,12 +70,22 @@ class ReleaseHelperTests(unittest.TestCase):
             self.assertIn("0.0.8", buf.getvalue())
             self.assertEqual((work / "studio/VERSION").read_text(encoding="utf-8").strip(), "0.0.7")
 
-            prep_args = release.build_parser().parse_args(["patch", "--prepare-only", "--no-check"])
-            with contextlib.redirect_stdout(io.StringIO()):
+            prep_args = release.build_parser().parse_args(["patch", "--prepare-only"])
+            with mock.patch("release.run_local_checks") as m_checks, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(release.run_release(prep_args, root=work), 0)
+            m_checks.assert_not_called()
             self.assertEqual(_git(work, "rev-parse", "--abbrev-ref", "HEAD"), "chore/release-v0.0.8")
             self.assertEqual((work / "studio/VERSION").read_text(encoding="utf-8").strip(), "0.0.8")
             self.assertIn("## 0.0.8", (work / "CHANGELOG.md").read_text(encoding="utf-8"))
+
+            _git(work, "checkout", "main")
+            _git(work, "branch", "-D", "chore/release-v0.0.8")
+            with self.assertRaisesRegex(release.ReleaseError, "cannot be combined"):
+                release.run_release(release.build_parser().parse_args(["patch", "--check", "--no-check"]), root=work)
+            check_args = release.build_parser().parse_args(["patch", "--prepare-only", "--check"])
+            with mock.patch("release.run_local_checks") as m_checks2, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(release.run_release(check_args, root=work), 0)
+            m_checks2.assert_called_once_with(work)
 
     def test_pr_auto_merge_and_dispatch_uses_no_follow_tags(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

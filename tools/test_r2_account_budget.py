@@ -388,13 +388,15 @@ class R2AccountBudgetTests(unittest.TestCase):
         self.assertIn("--keep-releases 1", prune_step)
         self.assertIn("--safety-window-seconds 600", prune_step)
 
-        for tok in ("tools/publish_r2_release.py publish", "--enforce-account-budget", "--check-downgrade", "--incremental", "--keep-releases 0", "--check-only"):
+        for tok in ("tools/publish_r2_release.py publish", "--enforce-account-budget", "--check-downgrade", "--incremental", "--check-only"):
             self.assertIn(tok, preflight_step)
         self.assertNotIn("--prune-stale", preflight_step)
+        self.assertNotIn("--keep-releases", preflight_step)
 
-        for tok in ("tools/publish_r2_release.py publish", "--enforce-account-budget", "--check-downgrade", "--incremental", "--keep-releases 0"):
+        for tok in ("tools/publish_r2_release.py publish", "--incremental"):
             self.assertIn(tok, publish_step)
-        self.assertNotIn("--check-only", publish_step)
+        for dup in ("--enforce-account-budget", "--check-downgrade", "--check-only", "--keep-releases"):
+            self.assertNotIn(dup, publish_step)
 
         self.assertIn("CLOUDFLARE_API_TOKEN", release_yml)
         self.assertNotIn("--keep-releases 2", radar_yml)
