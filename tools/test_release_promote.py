@@ -59,22 +59,30 @@ class ReleasePromoteTests(unittest.TestCase):
                 source_json=src,
                 expected_version="0.0.82",
                 expected_source_commit=sha,
-                runner=make_runner({"path": ".github/workflows/release.yml", "status": "completed"}, good_jobs),
+                runner=make_runner({"path": ".github/workflows/release.yml", "status": "completed", "conclusion": "success"}, good_jobs),
             )
             self.assertEqual(ok["run_id"], "53255438708")
+
+            for bad_conclusion in ("failure", "cancelled"):
+                with self.subTest(conclusion=bad_conclusion), self.assertRaisesRegex(SystemExit, "did not succeed"):
+                    rp.verify_promoted_run(
+                        repo="evolocal/inferyard", run_id="53255438708", source_json=src,
+                        expected_version="0.0.82", expected_source_commit=sha,
+                        runner=make_runner({"path": ".github/workflows/release.yml", "status": "completed", "conclusion": bad_conclusion}, good_jobs),
+                    )
 
             with self.assertRaisesRegex(SystemExit, "version mismatch"):
                 rp.verify_promoted_run(
                     repo="evolocal/inferyard", run_id="53255438708", source_json=src,
                     expected_version="0.0.83", expected_source_commit=sha,
-                    runner=make_runner({"path": ".github/workflows/release.yml", "status": "completed"}, good_jobs),
+                    runner=make_runner({"path": ".github/workflows/release.yml", "status": "completed", "conclusion": "success"}, good_jobs),
                 )
 
             with self.assertRaisesRegex(SystemExit, "expected '.github/workflows/release.yml'"):
                 rp.verify_promoted_run(
                     repo="evolocal/inferyard", run_id="53255438708", source_json=src,
                     expected_version="0.0.82", expected_source_commit=sha,
-                    runner=make_runner({"path": ".github/workflows/other.yml", "status": "completed"}, good_jobs),
+                    runner=make_runner({"path": ".github/workflows/other.yml", "status": "completed", "conclusion": "success"}, good_jobs),
                 )
 
             failed_acc = [*good_jobs[:-1], {"name": "Native device acceptance (darwin-arm64)", "conclusion": "failure"}]
@@ -82,7 +90,7 @@ class ReleasePromoteTests(unittest.TestCase):
                 rp.verify_promoted_run(
                     repo="evolocal/inferyard", run_id="53255438708", source_json=src,
                     expected_version="0.0.82", expected_source_commit=sha,
-                    runner=make_runner({"path": ".github/workflows/release.yml", "status": "completed"}, failed_acc),
+                    runner=make_runner({"path": ".github/workflows/release.yml", "status": "completed", "conclusion": "success"}, failed_acc),
                 )
 
     def test_cleanup_stale_draft_deletes_only_drafts_and_protects_published(self) -> None:
@@ -99,6 +107,8 @@ class ReleasePromoteTests(unittest.TestCase):
             calls.append(list(cmd))
             if "-X" in cmd:
                 return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[-1].endswith("/releases/101"):
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"id": 101, "tag_name": "v0.0.82", "draft": True}), "")
             return subprocess.CompletedProcess(
                 cmd,
                 0,
@@ -111,10 +121,29 @@ class ReleasePromoteTests(unittest.TestCase):
 
         deleted = rp.cleanup_stale_draft(repo="evolocal/inferyard", tag="v0.0.82", runner=fake_run)
         self.assertEqual(deleted, [101])
-        self.assertTrue(any(c[-1] == "repos/evolocal/inferyard/releases/101" for c in calls))
+        self.assertTrue(any("-X" in c and c[-1] == "repos/evolocal/inferyard/releases/101" for c in calls))
 
         with self.assertRaisesRegex(SystemExit, "already-published"):
             rp.cleanup_stale_draft(repo="evolocal/inferyard", tag="v0.0.81", runner=fake_run)
+
+        race_calls: list[list[str]] = []
+
+        def racing_publish_run(
+            cmd: list[str],
+            *,
+            capture_output: bool = True,
+            text: bool = True,
+            check: bool = False,
+        ) -> subprocess.CompletedProcess[str]:
+            self.assertTrue(capture_output and text and not check)
+            race_calls.append(list(cmd))
+            if cmd[-1].endswith("/releases/101"):
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"id": 101, "tag_name": "v0.0.82", "draft": False}), "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps([{"id": 101, "tag_name": "v0.0.82", "draft": True}]), "")
+
+        with self.assertRaisesRegex(SystemExit, "became published"):
+            rp.cleanup_stale_draft(repo="evolocal/inferyard", tag="v0.0.82", runner=racing_publish_run)
+        self.assertFalse(any("-X" in c and "DELETE" in c for c in race_calls))
 
 
 if __name__ == "__main__":

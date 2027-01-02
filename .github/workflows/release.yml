@@ -386,6 +386,13 @@ jobs:
         with:
           ref: ${{ needs.metadata.outputs.source_commit }}
           persist-credentials: false
+      - name: Check out workflow promotion helper from workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: .workflow-tools
+          sparse-checkout: tools/release_promote.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Download release artifacts from current run
         if: needs.metadata.outputs.promote_from_run_id == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -414,7 +421,7 @@ jobs:
         if: needs.metadata.outputs.promote_from_run_id != ''
         shell: bash
         run: |
-          python3 tools/release_promote.py verify-promoted-run \
+          python3 .workflow-tools/tools/release_promote.py verify-promoted-run \
             --repo "$GH_REPO" \
             --run-id "$PROMOTE_RUN_ID" \
             --source-json promoted-source/release-source.json \
@@ -488,7 +495,7 @@ jobs:
           INPUT_DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
-          args=(tools/release_promote.py cleanup-stale-draft --repo "$GH_REPO" --tag "$TAG")
+          args=(.workflow-tools/tools/release_promote.py cleanup-stale-draft --repo "$GH_REPO" --tag "$TAG")
           if [ "$INPUT_DRAFT" = "true" ]; then args+=(--allow-published); fi
           python3 "${args[@]}"
       - name: Publish GitHub Release

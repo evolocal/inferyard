@@ -301,17 +301,24 @@ def check_release_promotion_draft_cleanup_and_cli_parity(root: Path) -> list[Aud
 def check_ci_left_shift_wiring(root: Path) -> list[AuditFinding]:
     findings: list[AuditFinding] = []
     studio_check = (root / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
-    fast_block = _extract_yaml_section(studio_check, "fast-path-gate", 2)
+    fast_block = _extract_yaml_section(studio_check, "fast-path", 2)
     if not fast_block:
-        fast_block = studio_check
-    if "tools/release_readiness_audit.py" not in fast_block:
-        findings.append(
+        return [
             AuditFinding(
                 "ci-left-shift-wiring",
-                ".github/workflows/studio-check.yml fast-path checks (release_version_only / engines_verified_only) "
-                "do not invoke tools/release_readiness_audit.py",
+                ".github/workflows/studio-check.yml missing fast-path job",
             )
-        )
+        ]
+    steps = re.split(r"(?m)^      - name: ", fast_block)[1:]
+    for fast_name in ("release_version_only", "engines_verified_only"):
+        matched = [s for s in steps if f"fast_path == '{fast_name}'" in s and "tools/release_readiness_audit.py" in s]
+        if not matched:
+            findings.append(
+                AuditFinding(
+                    "ci-left-shift-wiring",
+                    f".github/workflows/studio-check.yml fast-path '{fast_name}' step does not invoke tools/release_readiness_audit.py",
+                )
+            )
     return findings
 
 

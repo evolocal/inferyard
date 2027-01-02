@@ -81,6 +81,8 @@ def verify_promoted_run(
         raise SystemExit(f"promoted run {clean_id} belongs to {wf_path!r}, expected '.github/workflows/release.yml'")
     if str(run_doc.get("status") or "") != "completed":
         raise SystemExit(f"promoted run {clean_id} is not completed (status={run_doc.get('status')!r})")
+    if str(run_doc.get("conclusion") or "") != "success":
+        raise SystemExit(f"promoted run {clean_id} did not succeed (conclusion={run_doc.get('conclusion')!r})")
 
     jobs_ep = f"repos/{repo}/actions/runs/{clean_id}/jobs?per_page=100"
     try:
@@ -137,7 +139,18 @@ def cleanup_stale_draft(
             continue
         if not isinstance(rel_id, int):
             continue
-        proc = runner(["gh", "api", "-X", "DELETE", f"repos/{repo}/releases/{rel_id}"], capture_output=True, text=True, check=False)
+        item_ep = f"repos/{repo}/releases/{rel_id}"
+        try:
+            fresh = json.loads(_gh_api_stdout(item_ep, runner=runner))
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"invalid JSON from gh api {item_ep}: {exc}") from exc
+        if not isinstance(fresh, dict) or str(fresh.get("tag_name") or "") != tag:
+            raise SystemExit(f"release {rel_id} changed tag while verifying stale draft for {tag}")
+        if not bool(fresh.get("draft")):
+            if not allow_published:
+                raise SystemExit(f"release {tag} (id={rel_id}) became published before stale draft deletion; aborting")
+            continue
+        proc = runner(["gh", "api", "-X", "DELETE", item_ep], capture_output=True, text=True, check=False)
         if proc.returncode != 0:
             raise SystemExit(f"failed to delete stale draft release {tag} (id={rel_id}): {(proc.stderr or proc.stdout).strip()}")
         deleted_ids.append(rel_id)
